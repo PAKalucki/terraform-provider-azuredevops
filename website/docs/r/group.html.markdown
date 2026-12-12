@@ -9,6 +9,14 @@ description: |-
 
 Manages a group within Azure DevOps.
 
+## Ownership and destroy
+
+A group created with `display_name` belongs to Azure DevOps. Destroying it deletes the group, including any memberships in other groups. Use `scope` to create a project group. Without a scope, the group belongs to the organization.
+
+Using `origin_id` or `mail` links an external directory group to the organization. Destroying this resource removes it from Terraform state and leaves the shared Graph identity in Azure DevOps. This also applies to imported external groups. Manage each project assignment with an `azuredevops_group_membership` resource in `add` mode so that destroying it removes only those assignments.
+
+For links, check that the identity running the Azure DevOps provider can resolve the external group. A new directory group may take time to appear. If the service returns HTTP 503, verify the object ID and caller's directory access before retrying. The status alone cannot distinguish propagation delay from a permissions issue.
+
 ## Example Usage
 
 ```hcl
@@ -42,7 +50,7 @@ resource "azuredevops_group" "example" {
 
 The following arguments are supported:
 
-* `scope` - (Optional) The scope of the group. A descriptor referencing the scope (collection, project) in which the group should be created. If omitted, will be created in the scope of the enclosing account or organization.x
+* `scope` - (Optional) The UUID of the scope in which to create the group, such as a project ID. Defaults to the organization.
 
 * `origin_id` - (Optional) The OriginID as a reference to a group from an external AD or AAD backed provider. The `scope`, `mail` and `display_name` arguments cannot be used simultaneously with `origin_id`.
 

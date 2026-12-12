@@ -37,7 +37,7 @@ resource "azuredevops_group_membership" "example" {
 
 The following arguments are supported:
 
-* `group` - (Required) The descriptor of the group being managed.
+* `group` - (Required) The descriptor of the group being managed. Changing the descriptor replaces this resource. If Terraform defers a group data source lookup until apply, an unknown descriptor can also trigger replacement. Use a known project ID and avoid unnecessary dependencies on unrelated project changes.
 
 * `members` - (Required) A list of user or group descriptors that will become members of the group.
 

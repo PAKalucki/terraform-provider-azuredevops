@@ -162,7 +162,7 @@ func resourceGroupCreate(d *schema.ResourceData, m interface{}) error {
 		}
 		group, err = clients.GraphClient.CreateGroupOriginId(clients.Ctx, param)
 		if err != nil {
-			return err
+			return fmt.Errorf("linking external group by origin_id (check directory visibility for the Azure DevOps caller): %w", err)
 		}
 	} else if v, ok := d.GetOk("mail"); ok {
 		param := graph.CreateGroupMailAddressArgs{
@@ -173,10 +173,14 @@ func resourceGroupCreate(d *schema.ResourceData, m interface{}) error {
 		}
 		group, err = clients.GraphClient.CreateGroupMailAddress(clients.Ctx, param)
 		if err != nil {
-			return err
+			return fmt.Errorf("linking external group by mail (check directory visibility for the Azure DevOps caller): %w", err)
 		}
 	}
 
+	if group == nil || group.Descriptor == nil || *group.Descriptor == "" {
+		return fmt.Errorf("creating group: missing group descriptor")
+	}
+	d.SetId(*group.Descriptor)
 	stateMembers, ok := d.GetOk("members")
 	if ok {
 		members := expandGroupMembers(*group.Descriptor, stateMembers.(*schema.Set))
@@ -185,8 +189,7 @@ func resourceGroupCreate(d *schema.ResourceData, m interface{}) error {
 		}
 	}
 
-	d.SetId(*group.Descriptor)
-	return resourceGroupRead(d, m)
+	return readGroupAfterWrite(d, clients, schema.TimeoutCreate)
 }
 
 func resourceGroupRead(d *schema.ResourceData, m interface{}) error {
@@ -203,11 +206,17 @@ func resourceGroupRead(d *schema.ResourceData, m interface{}) error {
 		return err
 	}
 
-	if group.IsDeleted != nil && *group.IsDeleted {
+	if group != nil && group.IsDeleted != nil && *group.IsDeleted {
 		d.SetId("")
 		return nil
 	}
+	return readGroupDetails(d, clients, group)
+}
 
+func readGroupDetails(d *schema.ResourceData, clients *client.AggregatedClient, group *graph.GraphGroup) error {
+	if group == nil || group.Descriptor == nil || *group.Descriptor == "" {
+		return fmt.Errorf("reading group %s: missing descriptor", d.Id())
+	}
 	members, err := groupReadMembers(*group.Descriptor, clients)
 	if err != nil {
 		return err
@@ -222,6 +231,9 @@ func resourceGroupRead(d *schema.ResourceData, m interface{}) error {
 		return err
 	}
 
+	if storageKey == nil {
+		return fmt.Errorf("reading group %s: missing storage key response", d.Id())
+	}
 	if storageKey.Value != nil {
 		d.Set("group_id", storageKey.Value.String())
 	}
@@ -282,36 +294,100 @@ func resourceGroupUpdate(d *schema.ResourceData, m interface{}) error {
 		}
 	}
 
-	return resourceGroupRead(d, m)
+	if len(operations) == 0 || !strings.HasPrefix(d.Id(), "vssgp.") {
+		return resourceGroupRead(d, m)
+	}
+
+	return readGroupAfterWrite(d, clients, schema.TimeoutUpdate)
+}
+
+func readGroupAfterWrite(d *schema.ResourceData, clients *client.AggregatedClient, operation string) error {
+	// Graph can temporarily report a missing group after creation or stale
+	// metadata after an update. Retry only reads, never the write.
+	checkMetadata := operation == schema.TimeoutUpdate
+	args := graph.GetGroupArgs{GroupDescriptor: converter.String(d.Id())}
+	stateConf := &retry.StateChangeConf{
+		Pending:    []string{"Waiting"},
+		Target:     []string{"Updated"},
+		Timeout:    min(time.Minute, d.Timeout(operation)),
+		MinTimeout: time.Second,
+		Refresh: func() (interface{}, string, error) {
+			group, err := clients.GraphClient.GetGroup(clients.Ctx, args)
+			if utils.ResponseWasNotFound(err) {
+				return "", "Waiting", nil
+			}
+			if err != nil {
+				return nil, "", err
+			}
+			if group == nil || group.Descriptor == nil || *group.Descriptor == "" {
+				return nil, "", fmt.Errorf("missing group descriptor")
+			}
+			if group.IsDeleted != nil && *group.IsDeleted {
+				return group, "Waiting", nil
+			}
+			if checkMetadata && ((d.HasChange("display_name") && converter.ToString(group.DisplayName, "") != d.Get("display_name")) ||
+				(d.HasChange("description") && converter.ToString(group.Description, "") != d.Get("description"))) {
+				return group, "Waiting", nil
+			}
+			return group, "Updated", nil
+		},
+	}
+	// A second replica can still return old metadata after the first
+	// successful read. Require consecutive matches before returning.
+	if checkMetadata {
+		stateConf.ContinuousTargetOccurence = 2
+	}
+	group, err := stateConf.WaitForStateContext(clients.Ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for group %s after %s: %w", d.Id(), operation, err)
+	}
+	return readGroupDetails(d, clients, group.(*graph.GraphGroup))
 }
 
 func resourceGroupDelete(d *schema.ResourceData, m interface{}) error {
 	clients := m.(*client.AggregatedClient)
 
+	// External groups are shared across the organization. Deleting their Graph
+	// identity would remove memberships in projects outside this resource.
+	// origin_id and mail are also populated on read for native groups.
+	origin := d.Get("origin").(string)
+	if !strings.HasPrefix(d.Id(), "vssgp.") || (origin != "" && !strings.EqualFold(origin, "vsts")) {
+		return nil
+	}
+
+	descriptor := converter.String(d.Id())
+	if err := clients.GraphClient.DeleteGroup(clients.Ctx, graph.DeleteGroupArgs{GroupDescriptor: descriptor}); err != nil {
+		if utils.ResponseWasNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("deleting group %s: %w", d.Id(), err)
+	}
+
 	stateConf := &retry.StateChangeConf{
 		Pending: []string{"Waiting"},
-		Target:  []string{"Succeed", "Failed"},
+		Target:  []string{"Deleted"},
 		Refresh: func() (interface{}, string, error) {
-			err := clients.GraphClient.DeleteGroup(clients.Ctx, graph.DeleteGroupArgs{
-				GroupDescriptor: converter.String(d.Id()),
-			})
-			if err != nil {
-				if utils.ResponseWasNotFound(err) {
-					return "", "Succeed", nil
-				}
-				return nil, "Failed", err
+			group, err := clients.GraphClient.GetGroup(clients.Ctx, graph.GetGroupArgs{GroupDescriptor: descriptor})
+			if utils.ResponseWasNotFound(err) {
+				return "", "Deleted", nil
 			}
-
-			return nil, "Waiting", nil
+			if err != nil {
+				return nil, "", err
+			}
+			if group == nil {
+				return nil, "", fmt.Errorf("empty group response")
+			}
+			if group.IsDeleted != nil && *group.IsDeleted {
+				return group, "Deleted", nil
+			}
+			return group, "Waiting", nil
 		},
-		Timeout:    60 * time.Second,
+		Timeout:    d.Timeout(schema.TimeoutDelete),
 		MinTimeout: 3 * time.Second,
 	}
-
 	if _, err := stateConf.WaitForStateContext(clients.Ctx); err != nil {
-		return fmt.Errorf("Waiting for group delete. %v ", err)
+		return fmt.Errorf("waiting for group %s deletion: %w", d.Id(), err)
 	}
-
 	return nil
 }
 
@@ -353,7 +429,7 @@ func flattenGroup(d *schema.ResourceData, group *graph.GraphGroup, members *[]gr
 		d.Set("members", dMembers)
 	}
 
-	if projectId := domain2ProjectID(*group.Domain); projectId != "" {
+	if projectId := domain2ProjectID(converter.ToString(group.Domain, "")); projectId != "" {
 		d.Set("scope", projectId)
 	}
 }
@@ -368,8 +444,14 @@ func groupReadMembers(groupDescriptor string, clients *client.AggregatedClient) 
 		return nil, fmt.Errorf("Reading group memberships: %+v", err)
 	}
 
+	if actualMembers == nil {
+		return nil, fmt.Errorf("reading group memberships: empty response")
+	}
 	members := make([]graph.GraphMembership, len(*actualMembers))
 	for i, membership := range *actualMembers {
+		if membership.MemberDescriptor == nil {
+			return nil, fmt.Errorf("reading group memberships: missing member descriptor")
+		}
 		members[i] = graph.GraphMembership{
 			ContainerDescriptor: &groupDescriptor,
 			MemberDescriptor:    membership.MemberDescriptor,
@@ -380,11 +462,9 @@ func groupReadMembers(groupDescriptor string, clients *client.AggregatedClient) 
 }
 
 func domain2ProjectID(domain string) (projectID string) {
-	if domain == "" {
+	const prefix = "vstfs:///Classification/TeamProject/"
+	if !strings.HasPrefix(domain, prefix) {
 		return ""
 	}
-	if !strings.HasPrefix(domain, "vstfs:///Classification/TeamProject") {
-		return ""
-	}
-	return domain[36:]
+	return strings.TrimPrefix(domain, prefix)
 }

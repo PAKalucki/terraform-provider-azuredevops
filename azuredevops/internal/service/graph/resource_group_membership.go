@@ -126,7 +126,7 @@ func resourceGroupMembershipRead(d *schema.ResourceData, m interface{}) error {
 			d.SetId("")
 			return nil
 		}
-		return fmt.Errorf("Eeading group memberships during read: %+v", err)
+		return fmt.Errorf("Reading group memberships during read: %+v", err)
 	}
 
 	mode := d.Get("mode").(string)
@@ -199,35 +199,32 @@ func resourceGroupMembershipDelete(d *schema.ResourceData, m interface{}) error 
 	membersToRemove := schemaSetToGoSet(d.Get("members").(*schema.Set))
 	memberships := expandGroupMembersSet(group, membersToRemove)
 
-	err := removeMembers(clients, memberships)
+	if err := removeMembers(clients, memberships); err != nil {
+		return fmt.Errorf("removing group memberships during delete: %w", err)
+	}
 	stateConf := &retry.StateChangeConf{
 		Pending: []string{"Waiting"},
 		Target:  []string{"Synched"},
 		Refresh: func() (interface{}, string, error) {
-			state := "Waiting"
 			actualMemberships, err := getGroupMemberships(clients, group)
+			if utils.ResponseWasNotFound(err) {
+				return "", "Synched", nil
+			}
 			if err != nil {
-				return nil, "", fmt.Errorf("Reading group memberships: %+v", err)
+				return nil, "", fmt.Errorf("reading group memberships: %w", err)
 			}
-			actualMembershipsSet := getGroupMembershipSet(actualMemberships)
-			if actualMembershipsSet.Intersect(membersToRemove).Size() <= 0 {
-				state = "Synched"
+			if getGroupMembershipSet(actualMemberships).Intersect(membersToRemove).Empty() {
+				return "", "Synched", nil
 			}
-
-			return state, state, nil
+			return "", "Waiting", nil
 		},
 		Timeout:                   d.Timeout(schema.TimeoutDelete),
 		MinTimeout:                5 * time.Second,
-		Delay:                     5 * time.Second,
 		ContinuousTargetOccurence: 2,
 	}
 	if _, err := stateConf.WaitForStateContext(clients.Ctx); err != nil {
-		return fmt.Errorf("Waiting for DevOps synching memberships for group  [%s]: %+v", group, err)
+		return fmt.Errorf("waiting for membership removal from group %s: %w", group, err)
 	}
-	if err != nil {
-		return fmt.Errorf("Removing group memberships during delete: %+v", err)
-	}
-
 	return nil
 }
 
@@ -275,8 +272,8 @@ func removeMembers(clients *client.AggregatedClient, memberships *[]graph.GraphM
 				SubjectDescriptor:   membership.MemberDescriptor,
 				ContainerDescriptor: membership.ContainerDescriptor,
 			})
-			if err != nil {
-				return fmt.Errorf("Error removing member from group: %+v", err)
+			if err != nil && !utils.ResponseWasNotFound(err) {
+				return fmt.Errorf("removing member from group: %w", err)
 			}
 		}
 	}

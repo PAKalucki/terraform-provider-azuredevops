@@ -13,6 +13,8 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/graph"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -55,16 +57,6 @@ func TestGroupMembership_Destroy_DoesNotSwallowErrors(t *testing.T) {
 		RemoveMembership(clients.Ctx, expectedArgs).
 		Return(errors.New("RemoveMembership() Failed"))
 
-	graphClient.
-		EXPECT().
-		ListMemberships(clients.Ctx, graph.ListMembershipsArgs{
-			SubjectDescriptor: converter.String("TEST_GROUP"),
-			Direction:         &graph.GraphTraversalDirectionValues.Down,
-			Depth:             converter.Int(1),
-		}).
-		Return(&[]graph.GraphMembership{}, nil).
-		Times(2)
-
 	resourceData := getGroupMembershipResourceData(t, "TEST_GROUP", "TEST_MEMBER_1")
 	err := resourceGroupMembershipDelete(resourceData, clients)
 	require.Contains(t, err.Error(), "RemoveMembership() Failed")
@@ -97,4 +89,34 @@ func getGroupMembershipResourceData(t *testing.T, group string, members ...strin
 	d.Set("group", group)
 	d.Set("members", members)
 	return d
+}
+
+func TestGroupMembership_StableDescriptor(t *testing.T) {
+	r := ResourceGroupMembership()
+	config := map[string]interface{}{"group": "vssgp.project", "members": []interface{}{"aadgp.shared"}}
+	d := schema.TestResourceDataRaw(t, r.Schema, config)
+	d.SetId("existing")
+	// Once the data source resolves, project metadata is not part of this resource's identity.
+	diff, err := r.Diff(context.Background(), d.State(), terraform.NewResourceConfigRaw(config), nil)
+	require.NoError(t, err)
+	require.True(t, diff.Empty())
+	config["group"] = "vssgp.another"
+	diff, err = r.Diff(context.Background(), d.State(), terraform.NewResourceConfigRaw(config), nil)
+	require.NoError(t, err)
+	require.True(t, diff.RequiresNew())
+}
+
+func TestGroupMembership_DestroyAlreadyRemovedNestedGroup(t *testing.T) {
+	graphClient := azdosdkmocks.NewMockGraphClient(gomock.NewController(t))
+	clients := &client.AggregatedClient{GraphClient: graphClient, Ctx: context.Background()}
+	parent := "vssgp.project"
+	child := "aadgp.shared"
+	missing := azuredevops.WrappedError{StatusCode: converter.Int(404)}
+	graphClient.EXPECT().RemoveMembership(clients.Ctx, graph.RemoveMembershipArgs{
+		ContainerDescriptor: &parent, SubjectDescriptor: &child,
+	}).Return(missing)
+	graphClient.EXPECT().ListMemberships(clients.Ctx, graph.ListMembershipsArgs{
+		SubjectDescriptor: &parent, Direction: &graph.GraphTraversalDirectionValues.Down, Depth: converter.Int(1),
+	}).Return(nil, missing).Times(2)
+	require.NoError(t, resourceGroupMembershipDelete(getGroupMembershipResourceData(t, parent, child), clients))
 }
