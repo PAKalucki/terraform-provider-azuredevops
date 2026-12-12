@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
@@ -16,7 +17,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/core"
-	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/dashboard"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/graph"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/identity"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/work"
@@ -59,15 +59,17 @@ func ResourceTeam() *schema.Resource {
 				ValidateFunc: validation.IsUUID,
 			},
 			"name": {
-				Type:         schema.TypeString,
-				Required:     true,
-				ValidateFunc: validation.StringIsNotWhiteSpace,
+				DiffSuppressFunc: teamWhitespaceDiff,
+				Type:             schema.TypeString,
+				Required:         true,
+				ValidateFunc:     validation.StringIsNotWhiteSpace,
 			},
 			"description": {
-				Type:         schema.TypeString,
-				Optional:     true,
-				Default:      "",
-				ValidateFunc: validation.StringLenBetween(0, 256),
+				DiffSuppressFunc: teamWhitespaceDiff,
+				Type:             schema.TypeString,
+				Optional:         true,
+				Default:          "",
+				ValidateFunc:     validation.StringLenBetween(0, 256),
 			},
 			"administrators": {
 				Type: schema.TypeSet,
@@ -187,11 +189,11 @@ func resourceTeamCreate(d *schema.ResourceData, m interface{}) error {
 		}
 	}
 
+	d.SetId(teamID)
 	if err = waitForTeamStateChange(d, clients, projectID, teamID, teamData.Name, teamData.Description, memberSet, administratorSet, areaSet); err != nil {
 		return err
 	}
 
-	d.SetId(team.Id.String())
 	return resourceTeamRead(d, m)
 }
 
@@ -375,7 +377,29 @@ func resourceTeamDelete(d *schema.ResourceData, m interface{}) error {
 	return nil
 }
 
+func teamWhitespaceDiff(_ string, old, new string, _ *schema.ResourceData) bool {
+	return strings.TrimSpace(old) == strings.TrimSpace(new)
+}
+
+// Server-added identities can coexist with the configured members. Still wait
+// for explicit removals, including an update to an empty set.
+func teamSetSynced(wanted, actual, previous *schema.Set) bool {
+	if wanted.Difference(actual).Len() != 0 {
+		return false
+	}
+	return previous == nil || previous.Difference(wanted).Intersection(actual).Len() == 0
+}
+
 func waitForTeamStateChange(d *schema.ResourceData, clients *client.AggregatedClient, projectID string, teamID string, name *string, description *string, memberSet *schema.Set, administratorSet *schema.Set, areaSet *schema.Set) error {
+	timeout := d.Timeout(schema.TimeoutCreate)
+	var priorAdmins, priorMembers *schema.Set
+	if !d.IsNewResource() {
+		timeout = d.Timeout(schema.TimeoutUpdate)
+		admins, _ := d.GetChange("administrators")
+		members, _ := d.GetChange("members")
+		priorAdmins, _ = admins.(*schema.Set)
+		priorMembers, _ = members.(*schema.Set)
+	}
 	stateConf := &retry.StateChangeConf{
 		Pending: []string{"Waiting"},
 		Target:  []string{"Synched"},
@@ -391,8 +415,11 @@ func waitForTeamStateChange(d *schema.ResourceData, clients *client.AggregatedCl
 				return nil, "", fmt.Errorf("Reading team data: %+v", err)
 			}
 
-			bDescriptionUpdated := nil == description || *team.Description == *description
-			bNameUpdated := nil == name || *team.Name == *name
+			if team == nil || team.Name == nil {
+				return state, state, nil
+			}
+			bDescriptionUpdated := description == nil || strings.TrimSpace(converter.ToString(team.Description, "")) == strings.TrimSpace(*description)
+			bNameUpdated := name == nil || strings.TrimSpace(*team.Name) == strings.TrimSpace(*name)
 
 			bAdministratorsUpdated := true
 			if administratorSet != nil {
@@ -400,19 +427,7 @@ func waitForTeamStateChange(d *schema.ResourceData, clients *client.AggregatedCl
 				if err != nil {
 					return nil, "", fmt.Errorf("Reading team administrators: %+v", err)
 				}
-				bAdministratorsUpdated = actualAdministrators.Len() == administratorSet.Len()
-			}
-
-			dashboards, err := clients.DashboardClient.GetDashboardsByProject(clients.Ctx, dashboard.GetDashboardsByProjectArgs{
-				Project: converter.String(projectID),
-				Team:    converter.String(teamID),
-			})
-			if err != nil {
-				return nil, "", fmt.Errorf("Reading Team dashboard: %+v", err)
-			}
-			dashboardUpdate := true
-			if dashboards == nil && len(*dashboards) == 0 {
-				dashboardUpdate = false
+				bAdministratorsUpdated = teamSetSynced(administratorSet, actualAdministrators, priorAdmins)
 			}
 
 			bMembersUpdated := true
@@ -421,7 +436,7 @@ func waitForTeamStateChange(d *schema.ResourceData, clients *client.AggregatedCl
 				if err != nil {
 					return nil, "", fmt.Errorf("Reading team memberships: %+v", err)
 				}
-				bMembersUpdated = actualMemberships.Len() == memberSet.Len()
+				bMembersUpdated = teamSetSynced(memberSet, actualMemberships, priorMembers)
 			}
 
 			bAreasUpdated := true
@@ -433,22 +448,22 @@ func waitForTeamStateChange(d *schema.ResourceData, clients *client.AggregatedCl
 				if err != nil {
 					return nil, "", fmt.Errorf("Reading team area paths for team %s: %+v", teamID, err)
 				}
-				bAreasUpdated = currentAreaValues.Values != nil && len(*currentAreaValues.Values) == areaSet.Len()
+				bAreasUpdated = currentAreaValues != nil && currentAreaValues.Values != nil && len(*currentAreaValues.Values) == areaSet.Len()
 			}
 
-			if bNameUpdated && bDescriptionUpdated && bAdministratorsUpdated && bMembersUpdated && dashboardUpdate && bAreasUpdated {
+			if bNameUpdated && bDescriptionUpdated && bAdministratorsUpdated && bMembersUpdated && bAreasUpdated {
 				state = "Synched"
 			}
 			return state, state, nil
 		},
-		Timeout:                   30 * time.Minute,
+		Timeout:                   timeout,
 		MinTimeout:                5 * time.Second,
 		Delay:                     5 * time.Second,
 		PollInterval:              10 * time.Second,
 		ContinuousTargetOccurence: 2,
 	}
 
-	if _, err := stateConf.WaitForState(); err != nil { //nolint:staticcheck
+	if _, err := stateConf.WaitForStateContext(clients.Ctx); err != nil {
 		return fmt.Errorf("waiting for state change for team %s in project %s. %v ", teamID, projectID, err)
 	}
 
@@ -754,6 +769,9 @@ func getSubjectDescriptors(clients *client.AggregatedClient, members *[]string) 
 
 			if memberIdentities != nil && len(*memberIdentities) > 0 {
 				for _, memberIdentity := range *memberIdentities {
+					if memberIdentity.SubjectDescriptor == nil {
+						return nil, fmt.Errorf("team member is missing a subject descriptor")
+					}
 					set.Add(*memberIdentity.SubjectDescriptor)
 				}
 			}
