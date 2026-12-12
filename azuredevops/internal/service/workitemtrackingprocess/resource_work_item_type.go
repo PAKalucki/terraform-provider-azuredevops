@@ -3,6 +3,8 @@ package workitemtrackingprocess
 import (
 	"context"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
@@ -309,8 +311,20 @@ func flattenGroup(group workitemtrackingprocess.Group) map[string]any {
 		groupMap["id"] = *group.Id
 	}
 	if group.Controls != nil {
+		// The computed layout exposes only control IDs. Keep this inventory
+		// stable when a separately managed control changes display order.
+		ordered := slices.Clone(*group.Controls)
+		slices.SortFunc(ordered, func(a, b workitemtrackingprocess.Control) int {
+			if a.Id == nil && b.Id != nil {
+				return 1
+			}
+			if b.Id == nil && a.Id != nil {
+				return -1
+			}
+			return strings.Compare(converter.ToString(a.Id, ""), converter.ToString(b.Id, ""))
+		})
 		var controls []map[string]any
-		for _, control := range *group.Controls {
+		for _, control := range ordered {
 			controls = append(controls, flattenControl(control))
 		}
 		groupMap["controls"] = controls

@@ -492,3 +492,22 @@ func TestWorkItemType_Update_Successful(t *testing.T) {
 		t.Errorf("Resource data attributes mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestWorkItemTypeComputedControlsIgnoreReorder(t *testing.T) {
+	d := ResourceWorkItemType().Data(nil)
+	first, second := "System.Title", "Custom.Field"
+	controls := []workitemtrackingprocess.Control{{Id: &first}, {Id: &second}}
+	groups := []workitemtrackingprocess.Group{{Controls: &controls}}
+	sections := []workitemtrackingprocess.Section{{Groups: &groups}}
+	pages := []workitemtrackingprocess.Page{{Sections: &sections}}
+	item := &workitemtrackingprocess.ProcessWorkItemType{Layout: &workitemtrackingprocess.FormLayout{Pages: &pages}}
+	assert.Empty(t, flattenWorkItemType(d, item))
+	before := d.Get("pages")
+	assert.Equal(t, first, *controls[0].Id)
+	controls[0], controls[1] = controls[1], controls[0]
+	assert.Empty(t, flattenWorkItemType(d, item))
+	assert.Equal(t, before, d.Get("pages"))
+	controls = controls[:1]
+	assert.Empty(t, flattenWorkItemType(d, item))
+	assert.NotEqual(t, before, d.Get("pages"))
+}

@@ -6,6 +6,7 @@ package workitemtrackingprocess
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"testing"
 
@@ -16,8 +17,10 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/workitemtrackingprocess"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
 
@@ -664,4 +667,173 @@ func TestGroup_Update_Successful(t *testing.T) {
 	if diff := cmp.Diff(expectedGroup, d.State().Attributes, diffOptions...); diff != "" {
 		t.Errorf("Resource data attributes mismatch (-want +got):\n%s", diff)
 	}
+}
+
+func TestGroupInlineControlUpdates(t *testing.T) {
+	for _, tc := range []struct {
+		name                                       string
+		move, updateGroup, changeList, changeLabel bool
+	}{
+		{"control label only", false, false, false, true},
+		{"add edit remove", false, true, true, true},
+		{"move and change controls", true, true, true, true},
+		{"independently managed controls", false, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := azdosdkmocks.NewMockWorkitemtrackingprocessClient(gomock.NewController(t))
+			clients := &client.AggregatedClient{WorkItemTrackingProcessClient: api}
+			config := map[string]any{
+				"process_id":                    uuid.NewString(),
+				"work_item_type_reference_name": "Test.Bug",
+				"page_id":                       "page",
+				"section_id":                    "section",
+				"label":                         "Old",
+				"control":                       []any{map[string]any{"id": "System.Title", "label": "Original"}, map[string]any{"id": "Other"}},
+			}
+			r := ResourceGroup()
+			d := getGroupResourceData(t, config)
+			d.SetId("group")
+			state := d.State()
+			prior, err := expandGroupControls(d.Get("control").([]any))
+			require.NoError(t, err)
+			remote := workitemtrackingprocess.Group{
+				Id: converter.String("group"), Label: converter.String("Old"), Visible: converter.Bool(true),
+				Controls: &prior,
+			}
+			if tc.updateGroup {
+				config["label"] = "Updated"
+				remote.Label = converter.String("Updated")
+				if tc.move {
+					config["section_id"] = "destination"
+					api.EXPECT().MoveGroupToPage(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, args workitemtrackingprocess.MoveGroupToPageArgs) (*workitemtrackingprocess.Group, error) {
+						assert.Equal(t, "destination", *args.SectionId)
+						assert.Nil(t, args.Group.Controls)
+						assert.Equal(t, "Updated", *args.Group.Label)
+						return &remote, nil
+					})
+				} else {
+					api.EXPECT().UpdateGroup(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, args workitemtrackingprocess.UpdateGroupArgs) (*workitemtrackingprocess.Group, error) {
+						assert.Nil(t, args.Group.Controls)
+						assert.Equal(t, "Updated", *args.Group.Label)
+						return &remote, nil
+					})
+				}
+			}
+
+			if !tc.changeLabel {
+				// Independently managed controls must not be sent on a label edit.
+				delete(config, "control")
+			} else {
+				title := map[string]any{"id": "System.Title", "label": "New title"}
+				config["control"] = []any{title, map[string]any{"id": "Other"}}
+				if tc.changeList {
+					title["visible"], title["read_only"] = false, true
+					title["metadata"], title["watermark"] = "help", "Hint"
+					config["control"] = []any{
+						map[string]any{"id": "Added", "is_contribution": true, "contribution": []any{map[string]any{"contribution_id": "extension", "height": 40}}},
+						title,
+					}
+					api.EXPECT().CreateControlInGroup(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, args workitemtrackingprocess.CreateControlInGroupArgs) (*workitemtrackingprocess.Control, error) {
+						assert.Equal(t, "group", *args.GroupId)
+						assert.Equal(t, "Added", *args.Control.Id)
+						assert.Equal(t, 0, *args.Control.Order)
+						assert.Equal(t, "extension", *args.Control.Contribution.ContributionId)
+						added := *args.Control
+						added.Visible = nil // server omits the default
+						*remote.Controls = append(*remote.Controls, added)
+						return &added, nil
+					})
+					api.EXPECT().RemoveControlFromGroup(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, args workitemtrackingprocess.RemoveControlFromGroupArgs) error {
+						assert.Equal(t, "group", *args.GroupId)
+						assert.Equal(t, "Other", *args.ControlId)
+						*remote.Controls = append((*remote.Controls)[:1], (*remote.Controls)[2:]...)
+						return nil
+					})
+				}
+				api.EXPECT().UpdateControl(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, args workitemtrackingprocess.UpdateControlArgs) (*workitemtrackingprocess.Control, error) {
+					assert.Equal(t, "group", *args.GroupId)
+					assert.Equal(t, "System.Title", *args.ControlId)
+					assert.Nil(t, args.Control.Id)
+					assert.Equal(t, "New title", *args.Control.Label)
+					if tc.changeList {
+						assert.Equal(t, 1, *args.Control.Order)
+						assert.False(t, *args.Control.Visible)
+						assert.True(t, *args.Control.ReadOnly)
+						assert.Equal(t, "help", *args.Control.Metadata)
+						assert.Equal(t, "Hint", *args.Control.Watermark)
+					}
+					updated := *args.Control
+					updated.Id = args.ControlId
+					(*remote.Controls)[0] = updated
+					return &updated, nil
+				})
+			}
+			api.EXPECT().GetProcessWorkItemType(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, args workitemtrackingprocess.GetProcessWorkItemTypeArgs) (*workitemtrackingprocess.ProcessWorkItemType, error) {
+				return createProcessWorkItemTypeWithGroup("Test.Bug", "page", config["section_id"].(string), remote), nil
+			})
+			diff, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), clients)
+			require.NoError(t, err)
+			result, diags := r.Apply(t.Context(), state, diff, clients)
+			require.Empty(t, diags)
+			if tc.changeList {
+				require.Equal(t, "Added", result.Attributes["control.0.id"])
+				require.Equal(t, "true", result.Attributes["control.0.visible"])
+			}
+			next, err := r.Diff(t.Context(), result, terraform.NewResourceConfigRaw(config), clients)
+			require.NoError(t, err)
+			require.True(t, next.Empty(), "unexpected diff %v", next)
+		})
+	}
+}
+
+func TestGroupRefreshClearsRemovedControls(t *testing.T) {
+	for _, controls := range []*[]workitemtrackingprocess.Control{nil, {}} {
+		api := azdosdkmocks.NewMockWorkitemtrackingprocessClient(gomock.NewController(t))
+		clients := &client.AggregatedClient{WorkItemTrackingProcessClient: api}
+		d := getGroupResourceData(t, map[string]any{"process_id": uuid.NewString(), "control": []any{map[string]any{"id": "Stale"}}})
+		d.SetId("group")
+		remote := workitemtrackingprocess.Group{Id: converter.String("group"), Controls: controls}
+		api.EXPECT().GetProcessWorkItemType(gomock.Any(), gomock.Any()).Return(createProcessWorkItemTypeWithGroup("Test.Bug", "page", "section", remote), nil)
+		require.Empty(t, readResourceGroup(t.Context(), d, clients))
+		require.Empty(t, d.Get("control"))
+	}
+}
+
+func TestGroupPartialInlineControlState(t *testing.T) {
+	controls, err := expandGroupControls([]any{map[string]any{"id": "System.Title", "watermark": nil}})
+	require.NoError(t, err)
+	require.Equal(t, "", *controls[0].Label)
+	require.Equal(t, "", *controls[0].Metadata)
+	require.Equal(t, "", *controls[0].Watermark)
+	require.True(t, *controls[0].Visible)
+	require.False(t, *controls[0].ReadOnly)
+	_, err = expandGroupControls([]any{nil})
+	require.Error(t, err)
+	_, err = expandGroupControls([]any{map[string]any{"id": "Duplicate"}, map[string]any{"id": "Duplicate"}})
+	require.Error(t, err)
+}
+
+func TestGroupRejectedAdditionLeavesExistingControls(t *testing.T) {
+	api := azdosdkmocks.NewMockWorkitemtrackingprocessClient(gomock.NewController(t))
+	clients := &client.AggregatedClient{WorkItemTrackingProcessClient: api}
+	config := map[string]any{
+		"process_id":                    uuid.NewString(),
+		"work_item_type_reference_name": "Test.Bug",
+		"page_id":                       "page",
+		"section_id":                    "section",
+		"label":                         "Group",
+		"control":                       []any{map[string]any{"id": "Existing"}},
+	}
+	d := getGroupResourceData(t, config)
+	d.SetId("group")
+	state := d.State()
+	config["control"] = []any{map[string]any{"id": "Unsupported"}}
+	r := ResourceGroup()
+	diff, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), clients)
+	require.NoError(t, err)
+	// Any removal or group replacement would be an unexpected mock call.
+	api.EXPECT().CreateControlInGroup(gomock.Any(), gomock.Any()).Return(nil, errors.New("unsupported control"))
+	_, diags := r.Apply(t.Context(), state, diff, clients)
+	require.True(t, diags.HasError())
+	require.Contains(t, diags[0].Summary, "unsupported control")
 }

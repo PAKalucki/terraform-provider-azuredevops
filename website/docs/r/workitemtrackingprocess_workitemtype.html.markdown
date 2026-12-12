@@ -68,7 +68,7 @@ A `controls` block exports the following:
 
 A `groups` block exports the following:
 
-* `controls` - A `controls` block as defined above.
+* `controls` - The controls in this group, sorted by ID. To manage display order, use the group's `control` blocks or separate `azuredevops_workitemtrackingprocess_control` resources.
 
 * `id` - The ID of the group.
 

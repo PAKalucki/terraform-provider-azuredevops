@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -88,7 +89,7 @@ func ResourceGroup() *schema.Resource {
 				Type:        schema.TypeList,
 				Optional:    true,
 				Computed:    true,
-				Description: "Controls to be created with the group. Required for HTML controls which cannot be added to existing groups. This is mutally exclusive with the 'azuredevops_workitemtrackingprocess_control' resource.",
+				Description: "Controls managed in list order. Omit when using azuredevops_workitemtrackingprocess_control resources.",
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
 						"id": {
@@ -209,6 +210,37 @@ func importResourceGroup(ctx context.Context, d *schema.ResourceData, m any) ([]
 	return []*schema.ResourceData{d}, nil
 }
 
+func expandGroupControls(controlList []any) ([]workitemtrackingprocess.Control, error) {
+	controls := make([]workitemtrackingprocess.Control, len(controlList))
+	seen := make(map[string]bool, len(controlList))
+	for i, c := range controlList {
+		fields, _ := c.(map[string]any)
+		id, _ := fields["id"].(string)
+		if id == "" {
+			return nil, fmt.Errorf("missing control ID at index %d", i)
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("duplicate control %q", id)
+		}
+		seen[id] = true
+		// Imported state may lack optional attributes. Use the schema defaults.
+		label, _ := fields["label"].(string)
+		metadata, _ := fields["metadata"].(string)
+		watermark, _ := fields["watermark"].(string)
+		visible, set := fields["visible"].(bool)
+		readOnly, _ := fields["read_only"].(bool)
+		isContribution, _ := fields["is_contribution"].(bool)
+		contribution, _ := fields["contribution"].([]any)
+		controls[i] = workitemtrackingprocess.Control{
+			Id: &id, Order: converter.Int(i),
+			Label: &label, Metadata: &metadata, Watermark: &watermark,
+			Visible: converter.Bool(!set || visible), ReadOnly: &readOnly,
+			IsContribution: &isContribution, Contribution: expandContribution(contribution),
+		}
+	}
+	return controls, nil
+}
+
 func createResourceGroup(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnostics {
 	clients := m.(*client.AggregatedClient)
 
@@ -221,35 +253,10 @@ func createResourceGroup(ctx context.Context, d *schema.ResourceData, m any) dia
 		group.Order = converter.Int(v.(int))
 	}
 
-	// Add controls to the group if specified
 	if v, ok := d.GetOk("control"); ok {
-		controlList := v.([]interface{})
-		controls := make([]workitemtrackingprocess.Control, len(controlList))
-		for i, c := range controlList {
-			controlMap := c.(map[string]interface{})
-			control := workitemtrackingprocess.Control{
-				Id:       converter.String(controlMap["id"].(string)),
-				Visible:  converter.Bool(controlMap["visible"].(bool)),
-				ReadOnly: converter.Bool(controlMap["read_only"].(bool)),
-			}
-			if label, ok := controlMap["label"].(string); ok {
-				control.Label = converter.String(label)
-			}
-			// Use the list index as the order
-			control.Order = converter.Int(i)
-			if metadata, ok := controlMap["metadata"].(string); ok {
-				control.Metadata = converter.String(metadata)
-			}
-			if watermark, ok := controlMap["watermark"].(string); ok {
-				control.Watermark = converter.String(watermark)
-			}
-			if isContribution, ok := controlMap["is_contribution"].(bool); ok {
-				control.IsContribution = converter.Bool(isContribution)
-			}
-			if contribution, ok := controlMap["contribution"].([]interface{}); ok && len(contribution) > 0 {
-				control.Contribution = expandContribution(contribution)
-			}
-			controls[i] = control
+		controls, err := expandGroupControls(v.([]any))
+		if err != nil {
+			return diag.FromErr(err)
 		}
 		group.Controls = &controls
 	}
@@ -351,15 +358,15 @@ func readResourceGroupWithError(ctx context.Context, d *schema.ResourceData, m a
 
 	// Read controls if present
 	if foundGroup.Controls != nil && len(*foundGroup.Controls) > 0 {
-		groupControls := *foundGroup.Controls
+		groupControls := slices.Clone(*foundGroup.Controls)
 		slices.SortStableFunc(groupControls, func(a, b workitemtrackingprocess.Control) int {
 			return cmp.Compare(converter.ToInt(a.Order, math.MaxInt), converter.ToInt(b.Order, math.MaxInt))
 		})
 		controls := make([]map[string]interface{}, len(groupControls))
 		for i, c := range groupControls {
 			control := map[string]interface{}{
-				"visible":    c.Visible,
-				"read_only":  c.ReadOnly,
+				"visible":    converter.ToBool(c.Visible, true),
+				"read_only":  converter.ToBool(c.ReadOnly, false),
 				"inherited":  c.Inherited,
 				"overridden": c.Overridden,
 			}
@@ -389,9 +396,10 @@ func readResourceGroupWithError(ctx context.Context, d *schema.ResourceData, m a
 			}
 			controls[i] = control
 		}
-		if err := d.Set("control", controls); err != nil {
-			return err
-		}
+		return d.Set("control", controls)
+	}
+	if _, ok := d.GetOk("control"); ok {
+		return d.Set("control", []any{})
 	}
 	return nil
 }
@@ -433,28 +441,116 @@ func updateResourceGroup(ctx context.Context, d *schema.ResourceData, m any) dia
 		if err != nil {
 			return diag.Errorf(" Moving group. Error %+v", err)
 		}
+	} else if d.HasChanges("label", "order", "visible") {
+		args := workitemtrackingprocess.UpdateGroupArgs{
+			ProcessId:  converter.UUID(processId),
+			WitRefName: converter.String(witRefName),
+			PageId:     converter.String(pageId),
+			SectionId:  converter.String(sectionId),
+			GroupId:    &groupId,
+			Group:      updateGroup,
+		}
 
-		return readResourceGroup(ctx, d, m)
+		err := utils.RetryOnUnexpectedException(ctx, d.Timeout(schema.TimeoutUpdate), func() error {
+			_, err := clients.WorkItemTrackingProcessClient.UpdateGroup(ctx, args)
+			return err
+		})
+		if err != nil {
+			return diag.Errorf(" Update group. Error %+v", err)
+		}
 	}
 
-	args := workitemtrackingprocess.UpdateGroupArgs{
-		ProcessId:  converter.UUID(processId),
-		WitRefName: converter.String(witRefName),
-		PageId:     converter.String(pageId),
-		SectionId:  converter.String(sectionId),
-		GroupId:    &groupId,
-		Group:      updateGroup,
-	}
-
-	err := utils.RetryOnUnexpectedException(ctx, d.Timeout(schema.TimeoutUpdate), func() error {
-		_, err := clients.WorkItemTrackingProcessClient.UpdateGroup(ctx, args)
-		return err
-	})
-	if err != nil {
-		return diag.Errorf(" Update group. Error %+v", err)
+	// Azure DevOps requires Controls to be null on group updates and moves.
+	// An omitted list is computed for groups with independently managed controls.
+	if d.HasChange("control") {
+		if err := updateGroupControls(ctx, d, clients.WorkItemTrackingProcessClient); err != nil {
+			return diag.FromErr(err)
+		}
 	}
 
 	return readResourceGroup(ctx, d, m)
+}
+
+func updateGroupControls(ctx context.Context, d *schema.ResourceData, api workitemtrackingprocess.Client) error {
+	before, after := d.GetChange("control")
+	current, err := expandGroupControls(before.([]any))
+	if err != nil {
+		return fmt.Errorf("reading existing controls for group %q: %w", d.Id(), err)
+	}
+	desired, err := expandGroupControls(after.([]any))
+	if err != nil {
+		return fmt.Errorf("reading desired controls for group %q: %w", d.Id(), err)
+	}
+
+	process := converter.UUID(d.Get("process_id").(string))
+	wit := converter.String(d.Get("work_item_type_reference_name").(string))
+	group := converter.String(d.Id())
+	timeout := d.Timeout(schema.TimeoutUpdate)
+
+	// A move or insertion shifts subsequent indexes. Keep the working list in
+	// sync so controls that already occupy the right position need no reorder.
+	for i, control := range desired {
+		id := control.Id
+		j := slices.IndexFunc(current, func(c workitemtrackingprocess.Control) bool { return *c.Id == *id })
+		if j == i {
+			current[j].Order = control.Order
+			if reflect.DeepEqual(current[j], control) {
+				continue
+			}
+		}
+
+		// Omit unset text fields as in the standalone control resource, but
+		// preserve an explicit clear of a previously populated field.
+		if *control.Label == "" && (j < 0 || *current[j].Label == "") {
+			control.Label = nil
+		}
+		if *control.Metadata == "" && (j < 0 || *current[j].Metadata == "") {
+			control.Metadata = nil
+		}
+		if *control.Watermark == "" && (j < 0 || *current[j].Watermark == "") {
+			control.Watermark = nil
+		}
+		if j == -1 {
+			args := workitemtrackingprocess.CreateControlInGroupArgs{
+				ProcessId: process, WitRefName: wit, GroupId: group, Control: &control,
+			}
+			err := utils.RetryOn(ctx, timeout, func() error {
+				_, err := api.CreateControlInGroup(ctx, args)
+				return err
+			}, utils.RetryOnContributionNotFound, utils.RetryOnUnexpectedException)
+			if err != nil {
+				return fmt.Errorf("adding control %q to group %q: %w", *id, *group, err)
+			}
+		} else {
+			control.Id = nil
+			args := workitemtrackingprocess.UpdateControlArgs{
+				ProcessId: process, WitRefName: wit, GroupId: group, ControlId: id, Control: &control,
+			}
+			err := utils.RetryOnUnexpectedException(ctx, timeout, func() error {
+				_, err := api.UpdateControl(ctx, args)
+				return err
+			})
+			if err != nil {
+				return fmt.Errorf("updating control %q in group %q: %w", *id, *group, err)
+			}
+			current = slices.Delete(current, j, j+1)
+		}
+		current = slices.Insert(current, i, desired[i])
+	}
+
+	// Leave existing controls intact if Azure DevOps rejects a new control.
+	for _, removed := range current[len(desired):] {
+		args := workitemtrackingprocess.RemoveControlFromGroupArgs{
+			ProcessId: process, WitRefName: wit, GroupId: group, ControlId: removed.Id,
+		}
+		err := utils.RetryOnUnexpectedException(ctx, timeout, func() error {
+			return api.RemoveControlFromGroup(ctx, args)
+		})
+		if err != nil {
+			return fmt.Errorf("removing control %q from group %q: %w", *removed.Id, *group, err)
+		}
+	}
+	return nil
 }
 
 func deleteResourceGroup(ctx context.Context, d *schema.ResourceData, m any) diag.Diagnostics {

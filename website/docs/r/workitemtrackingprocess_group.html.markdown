@@ -111,7 +111,7 @@ The following arguments are supported:
 
 * `visible` - (Optional) A value indicating if the group should be visible or not. Default: `true`
 
-* `control` - (Optional) Controls to be created with the group. Required for HTML controls which cannot be added to existing groups. This is mutally exclusive with 'azuredevops_workitemtrackingprocess_control' resources. A `control` block as defined below.
+* `control` - (Optional) Manage the group's controls in display order. Terraform adds, updates and removes individual controls by ID when you edit this list. Include HTML controls when creating the group. Omit these blocks if you manage the controls separately with `azuredevops_workitemtrackingprocess_control` resources.
 
 ---
 
