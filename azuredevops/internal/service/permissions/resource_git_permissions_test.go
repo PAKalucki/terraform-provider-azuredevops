@@ -9,13 +9,18 @@ package permissions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azdosdkmocks"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/identity"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
 
@@ -118,4 +123,57 @@ func getGitPermissionsResource(t *testing.T, gitProjectID string, repoID string,
 		d.Set("branch_name", branchName)
 	}
 	return d
+}
+
+func TestGitPermissionsBranchFolderScope(t *testing.T) {
+	for _, tc := range []struct{ path, encoded string }{
+		{"refs/heads/feature", "6600650061007400750072006500"},
+		{"feature/Ω", "6600650061007400750072006500/a903"},
+		{"/refs/heads/feature/Ω", "6600650061007400750072006500/a903"},
+		{"refs/heads/", ""},
+		{"feature//sub", ""},
+		{"feature\n/sub", ""},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			token, err := createGitToken(getGitPermissionsResource(t, gitProjectID, gitRepositoryID, tc.path), nil)
+			if tc.encoded == "" {
+				assert.Error(t, err)
+				assert.Empty(t, token)
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, gitTokenBranchAll+"/"+tc.encoded, token)
+			}
+		})
+	}
+}
+
+func TestGitPermissionsCaseOnlyValues(t *testing.T) {
+	r := ResourceGitPermissions()
+	config := func(value string) map[string]interface{} {
+		return map[string]interface{}{
+			"project_id": gitProjectID, "repository_id": gitRepositoryID, "principal": "vssgp.group",
+			"permissions": map[string]interface{}{"ForcePush": value, "PolicyExempt": value},
+		}
+	}
+	d := schema.TestResourceDataRaw(t, r.Schema, config("allow"))
+	d.SetId("fixture")
+	for _, value := range []string{"allow", "Allow", "Deny"} {
+		diff, err := r.Diff(t.Context(), d.State(), terraform.NewResourceConfigRaw(config(value)), nil)
+		require.NoError(t, err)
+		require.Equal(t, value != "Deny", diff.Empty())
+	}
+}
+
+func TestGitPermissionsIdentityLookupFailure(t *testing.T) {
+	for _, principal := range []string{"00000000-0000-0000-0000-000000000001", "Microsoft.TeamFoundation.ServiceIdentity;service:Build:project", "svc.build"} {
+		t.Run(principal, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			ids := azdosdkmocks.NewMockIdentityClient(ctrl)
+			clients := &client.AggregatedClient{Ctx: t.Context(), IdentityClient: ids, SecurityClient: azdosdkmocks.NewMockSecurityClient(ctrl)}
+			d := schema.TestResourceDataRaw(t, ResourceGitPermissions().Schema, map[string]interface{}{"project_id": gitProjectID, "repository_id": gitRepositoryID, "principal": principal, "permissions": map[string]interface{}{"GenericRead": "Allow"}})
+			ids.EXPECT().ReadIdentities(gomock.Any(), identity.ReadIdentitiesArgs{SubjectDescriptors: &principal}).Return(nil, errors.New("401 Unauthorized"))
+			require.ErrorContains(t, resourceGitPermissionsCreateOrUpdate(d, clients), "401 Unauthorized")
+			require.Empty(t, d.Id())
+		})
+	}
 }

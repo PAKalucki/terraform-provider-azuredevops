@@ -9,8 +9,6 @@ description: |-
 
 Manages permissions for Git repositories.
 
-~> **Note** Permissions can be assigned to group principals and not to single user principals.
-
 ## Permission levels
 
 Permission for Git Repositories within Azure DevOps can be applied on three different levels.
@@ -201,10 +199,7 @@ The following arguments are supported:
 
 * `project_id` - (Required) The ID of the project to assign the permissions.
 
-* `principal` - (Required) The **group** principal to assign the permissions.
-
-  ~> **Note**  The `descriptor` of the user/group not the `ID`. Some resources in this provider use the `descriptor` 
-      as resource ID. It is recommended to check before use.
+* `principal` - (Required) The subject descriptor of a user, service identity or group. Use `data.azuredevops_group.example.descriptor` or `data.azuredevops_identity_group.example.subject_descriptor`. A group UUID or legacy identity descriptor cannot be used here.
 
 * `permissions` - (Required) the permissions to assign. The following permissions are available
 
@@ -231,7 +226,7 @@ The following arguments are supported:
 
 * `repository_id` - (Optional) The ID of the GIT repository to assign the permissions
 
-* `branch_name` - (Optional) The name of the branch to assign the permissions.
+* `branch_name` - (Optional) The branch or branch folder to target. For example, `feature` and `refs/heads/feature` address the same path. Use `feature/task` for a nested branch. The provider encodes each segment separately and does not require the branch to exist. Omit wildcards and trailing slashes.
 
    ~> **Note** To assign permissions to a branch, the `repository_id` must be set as well.
 

@@ -3,7 +3,6 @@ package permissions
 import (
 	"fmt"
 	"log"
-	"regexp"
 	"strings"
 	"time"
 
@@ -127,12 +126,17 @@ func createGitToken(d *schema.ResourceData, clients *client.AggregatedClient) (s
 			return "", fmt.Errorf("Unable to create ACL token for branch %s, because no repository is specified", branchName)
 		}
 
-		re := regexp.MustCompile(`(/?refs/heads/)?(.*)+`)
-		branchPath := re.FindStringSubmatch(branchName.(string))
-
-		paths := strings.Split(branchPath[len(branchPath)-1], "/")
+		branchPath := branchName.(string)
+		if strings.HasPrefix(branchPath, "/refs/heads/") {
+			branchPath = strings.TrimPrefix(branchPath, "/")
+		}
+		branchPath = strings.TrimPrefix(branchPath, "refs/heads/")
+		paths := strings.Split(branchPath, "/")
 		encodedPaths := make([]string, len(paths))
 		for i, subBranchPath := range paths {
+			if subBranchPath == "" || strings.ContainsAny(subBranchPath, "\r\n") {
+				return "", fmt.Errorf("invalid branch or folder path %q", branchName)
+			}
 			encoded, err := converter.EncodeUtf16HexString(subBranchPath)
 			if err != nil {
 				return "", err
