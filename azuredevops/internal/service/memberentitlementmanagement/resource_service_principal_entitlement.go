@@ -10,11 +10,10 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/suppress"
-	"github.com/ahmetb/go-linq"
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
-	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/accounts"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/graph"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/licensing"
@@ -112,8 +111,11 @@ func ResourceServicePrincipalEntitlement() *schema.Resource {
 
 func resourceServicePrincipalEntitlementCreate(d *schema.ResourceData, m interface{}) error {
 	clients := m.(*client.AggregatedClient)
-	servicePrincipalEntitlement := expandServicePrincipalEntitlement(d)
-	addedServicePrincipalEntitlement, err := addServicePrincipalEntitlement(clients, servicePrincipalEntitlement)
+	servicePrincipalEntitlement, err := expandServicePrincipalEntitlement(d)
+	if err != nil {
+		return err
+	}
+	addedServicePrincipalEntitlement, err := addServicePrincipalEntitlement(clients, servicePrincipalEntitlement, d.Timeout(schema.TimeoutCreate))
 	if err != nil {
 		return fmt.Errorf("Creating service principal entitlement: %v", err)
 	}
@@ -218,10 +220,14 @@ func resourceServicePrincipalEntitlementDelete(d *schema.ResourceData, m interfa
 	return nil
 }
 
-func expandServicePrincipalEntitlement(d *schema.ResourceData) *memberentitlementmanagement.ServicePrincipalEntitlement {
+func expandServicePrincipalEntitlement(d *schema.ResourceData) (*memberentitlementmanagement.ServicePrincipalEntitlement, error) {
+	license, err := converter.AccountLicenseType(d.Get("account_license_type").(string))
+	if err != nil {
+		return nil, err
+	}
 	return &memberentitlementmanagement.ServicePrincipalEntitlement{
 		AccessLevel: &licensing.AccessLevel{
-			AccountLicenseType: converter.ToPtr(licensing.AccountLicenseType(d.Get("account_license_type").(string))),
+			AccountLicenseType: license,
 			LicensingSource:    converter.ToPtr(licensing.LicensingSource(d.Get("licensing_source").(string))),
 		},
 		ServicePrincipal: &graph.GraphServicePrincipal{
@@ -231,7 +237,7 @@ func expandServicePrincipalEntitlement(d *schema.ResourceData) *memberentitlemen
 			Descriptor:  converter.ToPtr(d.Get("descriptor").(string)),
 			SubjectKind: converter.String("servicePrincipal"),
 		},
-	}
+	}, nil
 }
 
 func flattenServicePrincipalEntitlement(d *schema.ResourceData, servicePrincipalEntitlement *memberentitlementmanagement.ServicePrincipalEntitlement) {
@@ -251,23 +257,41 @@ func flattenServicePrincipalEntitlement(d *schema.ResourceData, servicePrincipal
 	}
 }
 
-func addServicePrincipalEntitlement(clients *client.AggregatedClient, servicePrincipalEntitlement *memberentitlementmanagement.ServicePrincipalEntitlement) (*memberentitlementmanagement.ServicePrincipalEntitlement, error) {
-	servicePrincipalEntitlementsPostResponse, err := clients.MemberEntitleManagementClient.AddServicePrincipalEntitlement(clients.Ctx, memberentitlementmanagement.AddServicePrincipalEntitlementArgs{
-		ServicePrincipalEntitlement: servicePrincipalEntitlement,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	if !*servicePrincipalEntitlementsPostResponse.IsSuccess {
-		opResults := []memberentitlementmanagement.ServicePrincipalEntitlementOperationResult{}
-		if servicePrincipalEntitlementsPostResponse.OperationResult != nil {
-			opResults = append(opResults, *servicePrincipalEntitlementsPostResponse.OperationResult)
+func addServicePrincipalEntitlement(clients *client.AggregatedClient, entitlement *memberentitlementmanagement.ServicePrincipalEntitlement, timeout time.Duration) (*memberentitlementmanagement.ServicePrincipalEntitlement, error) {
+	var created *memberentitlementmanagement.ServicePrincipalEntitlement
+	err := retry.RetryContext(clients.Ctx, timeout, func() *retry.RetryError {
+		response, err := clients.MemberEntitleManagementClient.AddServicePrincipalEntitlement(clients.Ctx, memberentitlementmanagement.AddServicePrincipalEntitlementArgs{
+			ServicePrincipalEntitlement: entitlement,
+		})
+		if err != nil {
+			// A transport failure can follow a successful POST. Do not replay it.
+			return retry.NonRetryableError(err)
 		}
-		return nil, fmt.Errorf("Adding service principal entitlement: %s", getServicePrincipalEntitlementAPIErrorMessage(&opResults))
-	}
-
-	return servicePrincipalEntitlementsPostResponse.ServicePrincipalEntitlement, nil
+		if response == nil || response.IsSuccess == nil {
+			return retry.NonRetryableError(fmt.Errorf("missing service principal entitlement result"))
+		}
+		if !*response.IsSuccess {
+			result := response.OperationResult
+			if result == nil || result.Errors == nil || len(*result.Errors) == 0 {
+				return retry.NonRetryableError(fmt.Errorf("Adding service principal entitlement: Unknown API error"))
+			}
+			message := getServicePrincipalEntitlementAPIErrorMessage(&[]memberentitlementmanagement.ServicePrincipalEntitlementOperationResult{*result})
+			failure := fmt.Errorf("Adding service principal entitlement: %s", message)
+			// Only retry an explicit replication failure for a newly created principal.
+			for _, detail := range *result.Errors {
+				if detail.Key == nil || *detail.Key != "VS403283" {
+					return retry.NonRetryableError(failure)
+				}
+			}
+			return retry.RetryableError(failure)
+		}
+		created = response.ServicePrincipalEntitlement
+		if created == nil || created.Id == nil {
+			return retry.NonRetryableError(fmt.Errorf("missing created service principal entitlement ID"))
+		}
+		return nil
+	})
+	return created, err
 }
 
 func importServicePrincipalEntitlement(d *schema.ResourceData, m interface{}) ([]*schema.ResourceData, error) {
@@ -295,35 +319,23 @@ func importServicePrincipalEntitlement(d *schema.ResourceData, m interface{}) ([
 }
 
 func getServicePrincipalEntitlementAPIErrorMessage(operationResults *[]memberentitlementmanagement.ServicePrincipalEntitlementOperationResult) string {
-	errMsg := "Unknown API error"
-	if operationResults != nil && len(*operationResults) > 0 {
-		errMsg = linq.From(*operationResults).
-			Where(func(elem interface{}) bool {
-				ueo := elem.(memberentitlementmanagement.ServicePrincipalEntitlementOperationResult)
-				return !*ueo.IsSuccess
-			}).
-			SelectMany(func(elem interface{}) linq.Query {
-				ueo := elem.(memberentitlementmanagement.ServicePrincipalEntitlementOperationResult)
-				if ueo.Errors == nil {
-					key := interface{}("0000")
-					value := interface{}("Unknown API error")
-					return linq.From([]azuredevops.KeyValuePair{
-						{
-							Key:   &key,
-							Value: &value,
-						},
-					})
+	var messages []string
+	if operationResults != nil {
+		for _, result := range *operationResults {
+			if converter.ToBool(result.IsSuccess, false) || result.Errors == nil {
+				continue
+			}
+			for _, detail := range *result.Errors {
+				if detail.Key != nil && detail.Value != nil {
+					messages = append(messages, fmt.Sprintf("(%v) %v", *detail.Key, *detail.Value))
 				}
-				return linq.From(*ueo.Errors)
-			}).
-			SelectT(func(err azuredevops.KeyValuePair) string {
-				return fmt.Sprintf("(%v) %s", *err.Key, *err.Value)
-			}).
-			AggregateT(func(agg string, elem string) string {
-				return agg + "\n" + elem
-			}).(string)
+			}
+		}
 	}
-	return errMsg
+	if len(messages) == 0 {
+		return "Unknown API error"
+	}
+	return strings.Join(messages, "\n")
 }
 
 func isServicePrincipalDeleted(servicePrincipalEntitlement *memberentitlementmanagement.ServicePrincipalEntitlement) bool {
