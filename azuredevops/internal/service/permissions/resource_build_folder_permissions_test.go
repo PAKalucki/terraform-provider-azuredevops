@@ -117,3 +117,30 @@ func getBuildFolderPermissionsResource(t *testing.T, projectID string, buildFold
 	}
 	return d
 }
+
+func TestBuildFolderPermissionsSelectOnlyRequestedFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		folders []build.Folder
+		want    string
+	}{
+		{"nested", []build.Folder{{Path: converter.String("\\")}, {}, {Path: converter.String("\\team\\CI")}}, buildFolderProjectID + "/team/CI"},
+		{"wrong folder", []build.Folder{{Path: converter.String("\\")}}, ""},
+		{"incomplete", []build.Folder{{}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			api := azdosdkmocks.NewMockBuildClient(ctrl)
+			clients := &client.AggregatedClient{Ctx: t.Context(), BuildClient: api}
+			path := "\\team\\ci"
+			api.EXPECT().GetFolders(t.Context(), build.GetFoldersArgs{Path: &path, Project: &buildFolderProjectID}).Return(&tc.folders, nil)
+			token, err := createBuildFolderToken(getBuildFolderPermissionsResource(t, buildFolderProjectID, path), clients)
+			assert.Equal(t, tc.want, token)
+			if tc.want == "" {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}

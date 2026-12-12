@@ -3,6 +3,7 @@ package permissions
 import (
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
@@ -116,18 +117,24 @@ func createBuildFolderToken(d *schema.ResourceData, clients *client.AggregatedCl
 		return "", fmt.Errorf("folder not found. Project ID: %s, Path: %s.", projectID, buildFolderPath)
 	}
 
-	Folder := (*buildFolders)[0]
-
-	var aclToken string
-
-	// The token format is Project_ID/Path
-	if *Folder.Path != "\\" {
-		transformedPath := transformPath(*Folder.Path)
-
-		aclToken = fmt.Sprintf("%s/%s", projectID.(string), transformedPath)
-	} else {
-		aclToken = projectID.(string)
+	// The response can include other folders. A non-matching result must
+	// never fall back to the project root or another folder's ACL.
+	requested := transformPath(buildFolderPath.(string))
+	for _, folder := range *buildFolders {
+		if folder.Path == nil || *folder.Path == "" {
+			continue
+		}
+		path := transformPath(*folder.Path)
+		if !strings.EqualFold(requested, path) {
+			continue
+		}
+		if path == "" {
+			if buildFolderPath == "\\" && *folder.Path == "\\" {
+				return projectID.(string), nil
+			}
+			continue
+		}
+		return fmt.Sprintf("%s/%s", projectID, path), nil
 	}
-
-	return aclToken, nil
+	return "", fmt.Errorf("requested build folder %q not found in project %s", buildFolderPath, projectID)
 }

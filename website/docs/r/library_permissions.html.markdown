@@ -36,16 +36,9 @@ resource "azuredevops_library_permissions" "permissions" {
 }
 ```
 
-## Roles
+## Scope
 
-The Azure DevOps UI uses roles to assign permissions for the Library.
-
-| Role          | Allowed Permissions   |
-|---------------|-----------------------|
-| Reader        | View                  |
-| Creator       | View, Create          |
-| User          | View, Use             |
-| Administrator | View, Use, Administer |
+This resource manages explicit access control entries in the Library namespace at `Library/<project ID>`. Use `azuredevops_variable_group_permissions` for an individual variable group. The Azure DevOps portal uses separate role assignments. Use [azuredevops_securityrole_assignment](securityrole_assignment.html) to manage roles.
 
 ## Argument Reference
 
@@ -53,9 +46,7 @@ The following arguments are supported:
 
 * `project_id` - (Required) The ID of the project.
 
-* `principal` - (Required) The **group** principal to assign the permissions.
-
-* `variable_group_id` - (Required) The id of the variable group to assign the permissions.
+* `principal` - (Required) The subject descriptor of a user, service identity or group. Use `data.azuredevops_group.example.descriptor` or `data.azuredevops_identity_group.example.subject_descriptor`. A group UUID or legacy identity descriptor cannot be used here.
 
 * `permissions` - (Required) the permissions to assign. The following permissions are available.
 

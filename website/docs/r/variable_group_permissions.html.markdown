@@ -2,7 +2,7 @@
 layout: "azuredevops"
 page_title: "AzureDevops: azuredevops_variable_group_permissions"
 description: |-
-  Manages permissions for aa Azure DevOps Variable Group
+  Manages permissions for an Azure DevOps Variable Group
 ---
 
 # azuredevops_variable_group_permissions
@@ -50,16 +50,11 @@ resource "azuredevops_variable_group_permissions" "permissions" {
 }
 ```
 
-## Roles
+## Scope
 
-The Azure DevOps UI uses roles to assign permissions for variable groups.
+This resource manages explicit access control entries in the Library namespace at `Library/<project ID>/VariableGroup/<variable group ID>`. The Azure DevOps portal uses a separate role assignment API. An explicit `Administer` permission may leave the portal's Administrator role unassigned.
 
-| Role          | Allow Permissions     |
-|---------------|-----------------------|
-| Reader        | View                  |
-| User          | View, Use             |
-| Administrator | View, Use, Administer |
-
+To manage portal roles, use [azuredevops_securityrole_assignment](securityrole_assignment.html) with scope `distributedtask.variablegroup` and resource ID `format("%s$%s", azuredevops_project.project.id, azuredevops_variable_group.example.id)`. Supply the identity's storage key and choose the role needed for the intended operation.
 
 ## Argument Reference
 
@@ -67,7 +62,7 @@ The following arguments are supported:
 
 * `project_id` - (Required) The ID of the project.
 
-* `principal` - (Required) The **group** principal to assign the permissions.
+* `principal` - (Required) The subject descriptor of a user, service identity or group. Use `data.azuredevops_group.example.descriptor` or `data.azuredevops_identity_group.example.subject_descriptor`. A group UUID or legacy identity descriptor cannot be used here.
 
 * `permissions` - (Required) the permissions to assign. The following permissions are available.
 

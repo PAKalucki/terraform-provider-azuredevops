@@ -9,8 +9,6 @@ description: |-
 
 Manages permissions for a Build Folder
 
-~> **Note** Permissions can be assigned to group principals and not to single user principals.
-
 ## Example Usage
 ### Set specific folder permissions
 
@@ -89,7 +87,7 @@ The following arguments are supported:
 
 * `project_id` - (Required) The ID of the project to assign the permissions.
 
-* `principal` - (Required) The **group** principal to assign the permissions.
+* `principal` - (Required) The subject descriptor of a user, service identity or group. Use `data.azuredevops_group.example.descriptor` or `data.azuredevops_identity_group.example.subject_descriptor`. A group UUID or legacy identity descriptor cannot be used here.
 
 * `path` - (Required) The folder path to assign the permissions.
 
@@ -113,6 +111,7 @@ The following arguments are supported:
     | OverrideBuildCheckInValidation | Override check-in validation by build |
     | AdministerBuildPermissions     | Administer build permissions          |
     | CreateBuildDefinition          | Create build pipeline                 |
+    | EditPipelineQueueConfigurationPermission | Edit queue build configuration |
 
 ---
 
