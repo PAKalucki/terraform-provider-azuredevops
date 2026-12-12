@@ -50,6 +50,8 @@ In addition to the Arguments list above - the following Attributes are exported:
 
 * `azurecr_name` - The Azure Container Registry name.
 
+* `environment` - The Azure cloud for the registry, inferred from the login server if the connection omits the environment.
+
 * `azurecr_subscription_id` - The Subscription ID of the Azure targets.
 
 * `azurecr_subscription_name` - The Subscription Name of the Azure targets.

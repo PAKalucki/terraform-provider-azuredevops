@@ -15,6 +15,14 @@ import (
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
 )
 
+// These values match Azure CLI cloud definitions. Azure DevOps supplies
+// the public cloud defaults when the endpoint has no environment metadata.
+var azureCRClouds = map[string]struct{ suffix, authority string }{
+	"AzureCloud":        {".azurecr.io", ""},
+	"AzureChinaCloud":   {".azurecr.cn", "https://login.chinacloudapi.cn/"},
+	"AzureUSGovernment": {".azurecr.us", "https://login.microsoftonline.us/"},
+}
+
 // ResourceServiceEndpointAzureCR schema and implementation for ACR service endpoint resource
 func ResourceServiceEndpointAzureCR() *schema.Resource {
 	r := &schema.Resource{
@@ -33,6 +41,14 @@ func ResourceServiceEndpointAzureCR() *schema.Resource {
 	}
 
 	maps.Copy(r.Schema, map[string]*schema.Schema{
+		"environment": {
+			Type:         schema.TypeString,
+			Optional:     true,
+			ForceNew:     true,
+			Default:      "AzureCloud",
+			Description:  "The Azure cloud containing the registry.",
+			ValidateFunc: validation.StringInSlice([]string{"AzureCloud", "AzureChinaCloud", "AzureUSGovernment"}, false),
+		},
 		"azurecr_spn_tenantid": {
 			Type:        schema.TypeString,
 			Required:    true,
@@ -222,7 +238,12 @@ func expandServiceEndpointAzureCR(d *schema.ResourceData) (*serviceendpoint.Serv
 		subscriptionID, d.Get("resource_group"), d.Get("azurecr_name"),
 	)
 
-	loginServer := fmt.Sprintf("%s.azurecr.io", strings.ToLower(d.Get("azurecr_name").(string)))
+	environment := d.Get("environment").(string)
+	cloud, ok := azureCRClouds[environment]
+	if !ok {
+		return nil, fmt.Errorf("unsupported Azure Container Registry environment %q", environment)
+	}
+	loginServer := strings.ToLower(d.Get("azurecr_name").(string)) + cloud.suffix
 
 	var credentials map[string]interface{}
 
@@ -317,6 +338,11 @@ func expandServiceEndpointAzureCR(d *schema.ResourceData) (*serviceendpoint.Serv
 		}
 	}
 
+	if cloud.authority != "" {
+		(*serviceEndpoint.Data)["environment"] = environment
+		(*serviceEndpoint.Data)["environmentAuthorityUrl"] = cloud.authority
+		(*serviceEndpoint.Data)["activeDirectoryAuthority"] = cloud.authority
+	}
 	serviceEndpoint.Type = converter.String("dockerregistry")
 	azureContainerRegistryURL := fmt.Sprintf("https://%s", loginServer)
 	serviceEndpoint.Url = converter.String(azureContainerRegistryURL)
@@ -324,9 +350,27 @@ func expandServiceEndpointAzureCR(d *schema.ResourceData) (*serviceendpoint.Serv
 	return serviceEndpoint, nil
 }
 
+func azureCREnvironment(endpoint *serviceendpoint.ServiceEndpoint) string {
+	if name := (*endpoint.Data)["environment"]; name != "" {
+		return name
+	}
+	// Some endpoints only expose the cloud in the registry login server.
+	host := (*endpoint.Authorization.Parameters)["loginServer"]
+	if host == "" && endpoint.Url != nil {
+		host = strings.TrimSuffix(*endpoint.Url, "/")
+	}
+	for name, cloud := range azureCRClouds {
+		if strings.HasSuffix(strings.ToLower(host), cloud.suffix) {
+			return name
+		}
+	}
+	return "AzureCloud"
+}
+
 // Convert AzDO data structure to internal Terraform data structure
 func flattenServiceEndpointAzureCR(d *schema.ResourceData, serviceEndpoint *serviceendpoint.ServiceEndpoint) {
 	doBaseFlattening(d, serviceEndpoint)
+	d.Set("environment", azureCREnvironment(serviceEndpoint))
 
 	serviceEndPointType := EndpointAuthenticationScheme(*serviceEndpoint.Authorization.Scheme)
 

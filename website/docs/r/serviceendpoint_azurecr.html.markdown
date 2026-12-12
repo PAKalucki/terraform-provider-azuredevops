@@ -90,7 +90,11 @@ The following arguments are supported:
 
 * `resource_group` - (Required) The resource group to which the container registry belongs.
 
-* `azurecr_spn_tenantid` - (Required) The tenant id of the service principal.
+* `azurecr_spn_tenantid` - (Required) The Microsoft Entra tenant ID for the registry. This is distinct from the application's client ID.
+
+* `environment` - (Optional) The registry's cloud. Use `AzureCloud` (default, `.azurecr.io`), `AzureChinaCloud` (`.azurecr.cn`), or `AzureUSGovernment` (`.azurecr.us`). Changing the environment replaces the connection.
+
+Azure DevOps handles automatic credential creation and Azure role assignment. If it reports a cached refresh token error, verify the identity can sign in to the target tenant. For `Microsoft.Authorization/roleAssignments/write` failures, check that identity's access at the registry scope. The provider sends the registry URL and cloud metadata. Token exchange also depends on the Azure DevOps service and the pipeline task supporting the selected cloud.
 
 * `service_endpoint_authentication_scheme` - (Optional) Specifies the type of azurerm endpoint, either `WorkloadIdentityFederation`, `ManagedServiceIdentity` or `ServicePrincipal`. Defaults to `ServicePrincipal` for backwards compatibility. `ManagedServiceIdentity` has not yet been implemented for this resource.
 
@@ -120,8 +124,10 @@ The following attributes are exported:
 * `project_id` - The ID of the project.
 * `service_endpoint_name` - The Service Endpoint name.
 * `service_principal_id` - The Application(Client) ID of the Service Principal.
-* `workload_identity_federation_issuer` - The issuer if `service_endpoint_authentication_scheme` is set to `WorkloadIdentityFederation`. This looks like `https://vstoken.dev.azure.com/00000000-0000-0000-0000-000000000000`, where the GUID is the Organization ID of your Azure DevOps Organisation.
-* `workload_identity_federation_subject` - The subject if `service_endpoint_authentication_scheme` is set to `WorkloadIdentityFederation`. This looks like `sc://<organisation>/<project>/<service-connection-name>`.
+* `workload_identity_federation_issuer` - The issuer returned by Azure DevOps for a federated connection.
+* `workload_identity_federation_subject` - The subject returned by Azure DevOps for a federated connection.
+
+Use both values exactly as returned when configuring the federated credential. [Issuer and subject formats](https://learn.microsoft.com/en-us/azure/devops/pipelines/release/troubleshoot-workload-identity) can differ between older connections and connections using a Microsoft Entra issuer.
 
 ## Relevant Links
 

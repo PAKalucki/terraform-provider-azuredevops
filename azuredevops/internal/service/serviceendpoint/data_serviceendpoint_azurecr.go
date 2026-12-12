@@ -18,6 +18,10 @@ func DataResourceServiceEndpointAzureCR() *schema.Resource {
 		Schema: dataSourceGenBaseSchema(),
 	}
 	maps.Copy(resource.Schema, map[string]*schema.Schema{
+		"environment": {
+			Type:     schema.TypeString,
+			Computed: true,
+		},
 		"azurecr_spn_tenantid": {
 			Type:     schema.TypeString,
 			Computed: true,
@@ -80,7 +84,11 @@ func dataSourceServiceEndpointAzureCRRead(d *schema.ResourceData, m interface{})
 		if err = checkServiceConnection(serviceEndpoint); err != nil {
 			return err
 		}
+		if serviceEndpoint.Authorization == nil || serviceEndpoint.Authorization.Parameters == nil {
+			return fmt.Errorf("missing Azure Container Registry service connection authorization")
+		}
 		doBaseFlattening(d, serviceEndpoint)
+		d.Set("environment", azureCREnvironment(serviceEndpoint))
 		d.Set("azurecr_spn_tenantid", (*serviceEndpoint.Authorization.Parameters)["tenantId"])
 		d.Set("azurecr_subscription_id", (*serviceEndpoint.Data)["subscriptionId"])
 		d.Set("azurecr_subscription_name", (*serviceEndpoint.Data)["subscriptionName"])
@@ -93,6 +101,9 @@ func dataSourceServiceEndpointAzureCRRead(d *schema.ResourceData, m interface{})
 
 		scope := (*serviceEndpoint.Authorization.Parameters)["scope"]
 		s := strings.Split(scope, "/")
+		if len(s) < 9 {
+			return fmt.Errorf("invalid Azure Container Registry service connection scope")
+		}
 		d.Set("resource_group", s[4])
 		d.Set("azurecr_name", s[8])
 
