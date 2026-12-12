@@ -252,16 +252,21 @@ func getServiceEndpoint(client *client.AggregatedClient, serviceEndpointID *uuid
 			return nil, opState.Failed, fmt.Errorf(errMsgServiceCreate, serviceEndpointID, *projectID, err)
 		}
 
-		if *serviceEndpoint.IsReady {
-			return serviceEndpoint, opState.Ready, nil
-		} else if serviceEndpoint.OperationStatus != nil {
-			opStatus := serviceEndpoint.OperationStatus.(map[string]interface{})["state"]
-			if opStatus == opState.Failed {
-				return nil, opState.Failed, fmt.Errorf(errMsgServiceCreate, serviceEndpointID, *projectID, serviceEndpoint.OperationStatus)
-			}
-			return nil, opStatus.(string), nil
+		if serviceEndpoint == nil {
+			return nil, opState.Failed, fmt.Errorf(errMsgServiceCreate, serviceEndpointID, *projectID, "empty service endpoint response")
 		}
-		return nil, opState.Failed, fmt.Errorf(errMsgServiceCreate, serviceEndpointID, *projectID, serviceEndpoint.OperationStatus)
+		status, _ := serviceEndpoint.OperationStatus.(map[string]interface{})
+		state, _ := status["state"].(string)
+		if state == opState.Failed {
+			return nil, opState.Failed, fmt.Errorf(errMsgServiceCreate, serviceEndpointID, *projectID, status)
+		}
+		if converter.ToBool(serviceEndpoint.IsReady, false) {
+			return serviceEndpoint, opState.Ready, nil
+		}
+		if state != "" {
+			return nil, state, nil
+		}
+		return nil, opState.Failed, fmt.Errorf(errMsgServiceCreate, serviceEndpointID, *projectID, "missing or invalid provisioning status")
 	}
 }
 
@@ -310,7 +315,7 @@ func doBaseFlattening(d *schema.ResourceData, serviceEndpoint *serviceendpoint.S
 
 	if serviceEndpoint.ServiceEndpointProjectReferences != nil && len(*serviceEndpoint.ServiceEndpointProjectReferences) > 0 {
 		for _, project := range *serviceEndpoint.ServiceEndpointProjectReferences {
-			if strings.EqualFold(project.ProjectReference.Id.String(), d.Get("project_id").(string)) {
+			if project.ProjectReference != nil && project.ProjectReference.Id != nil && strings.EqualFold(project.ProjectReference.Id.String(), d.Get("project_id").(string)) {
 				d.Set("project_id", project.ProjectReference.Id.String())
 				break
 			}

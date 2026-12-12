@@ -504,40 +504,16 @@ func TestServiceEndpointAzureRM_UpdateWithValidate_DoesNotSwallowError(t *testin
 	}
 }
 
-// This is a little different than most. The steps done, along with the motivation behind each, are as follows:
-//	(1) The service endpoint is configured. The `serviceprincipalkey` is set to `""`, which matches
-//		the Azure DevOps API behavior. The service will intentionally hide the value of
-//		`serviceprincipalkey` because it is a secret value
-//	(2) The resource is flattened/expanded
-//	(3) The `serviceprincipalkey` field is inspected and asserted to equal `"null"`. This special
-//		value, which is unfortunately not documented in the REST API, will be interpreted by the
-//		Azure DevOps API as an indicator to "not update" the field. The resulting behavior is that
-//		this Terraform Resource will be able to update the Service Endpoint without needing to
-//		pass the password along in each request.
-//func TestServiceEndpointAzureRM_ExpandHandlesMissingSpnKeyInAPIResponse(t *testing.T) {
-//	// step (1)
-//	endpoint := getManualAuthServiceEndpoint()
-//	resourceData := getResourceData(t, endpoint)
-//	(*endpoint.Authorization.Parameters)["serviceprincipalkey"] = ""
-//
-//	// step (2)
-//	flattenServiceEndpointAzureRM(resourceData, &endpoint, azurermTestServiceEndpointAzureRMProjectID)
-//	expandedEndpoint, _, _ := expandServiceEndpointAzureRM(resourceData)
-//
-//	// step (3)
-//	spnKeyProperty := (*expandedEndpoint.Authorization.Parameters)["serviceprincipalkey"]
-//	require.Equal(t, "null", spnKeyProperty)
-//}
-
 func getResourceData(t *testing.T, resource serviceendpoint.ServiceEndpoint) *schema.ResourceData {
-	resourceData := schema.TestResourceDataRaw(t, ResourceServiceEndpointAzureRM().Schema, nil)
+	// Use a real credential diff to exercise the rotation path in update tests.
+	config := map[string]interface{}{}
 	if key := (*resource.Authorization.Parameters)["serviceprincipalkey"]; key != "" {
-		resourceData.Set("credentials", []map[string]interface{}{{
+		config["credentials"] = []interface{}{map[string]interface{}{
 			"serviceprincipalid":  (*resource.Authorization.Parameters)["serviceprincipalid"],
-			"serviceprincipalkey": (*resource.Authorization.Parameters)["serviceprincipalkey"],
-		}})
+			"serviceprincipalkey": key,
+		}}
 	}
-	return resourceData
+	return schema.TestResourceDataRaw(t, ResourceServiceEndpointAzureRM().Schema, config)
 }
 
 func genExecuteServiceEndpointArgs(endpoint *serviceendpoint.ServiceEndpoint) *serviceendpoint.ExecuteServiceEndpointRequestArgs {

@@ -162,7 +162,7 @@ resource "azurerm_resource_group" "identity" {
 resource "azurerm_user_assigned_identity" "example" {
   location            = azurerm_resource_group.identity.location
   name                = "example-identity"
-  resource_group_name = "azurerm_resource_group.identity.name"
+  resource_group_name = azurerm_resource_group.identity.name
 }
 
 resource "azuredevops_serviceendpoint_azurerm" "example" {
@@ -189,6 +189,8 @@ resource "azurerm_federated_identity_credential" "example" {
 ```
 
 ### Workload Identity Federation Automatic AzureRM Service Endpoint
+
+Omitting `credentials` asks Azure DevOps to provision the application and its access. This operation can fail when Azure DevOps cannot obtain a user refresh token or the identity lacks Microsoft Graph permissions to create applications. For automation with an existing application or managed identity, use the manual example above and grant the identity access separately.
 
 ```hcl
 resource "azuredevops_project" "example" {
@@ -256,9 +258,9 @@ The following arguments are supported:
 
 * `server_url` - (Optional) The server URL of the service endpoint. Changing this forces a new resource to be created.
 
-~> **NOTE:** One of either `Subscription` scoped i.e. `azurerm_subscription_id`, `azurerm_subscription_name` or `ManagementGroup` scoped i.e. `azurerm_management_group_id`, `azurerm_management_group_name` values must be specified.
+Choose one scope. Supply a subscription ID and optional name, or a management group ID and name. Subscription scope can use `ARM_SUBSCRIPTION_ID` and `ARM_SUBSCRIPTION_NAME`. Management group scope can use `ARM_MGMT_GROUP_ID` and `ARM_MGMT_GROUP_NAME`. An explicit choice ignores the other scope's environment variables. If both pairs are set in the environment, select the scope in configuration. This resource does not support a tenant-only connection.
 
-* `credentials` - (Optional) A `credentials` block as defined below.
+* `credentials` - (Optional) A `credentials` block as defined below. For manual service principal connections, metadata updates with unchanged credentials send the required credential field with a masked value (an empty string). To rotate a managed secret, change its value or increment its write-only revision.
 
 * `description` - (Optional) Service connection description.
 
@@ -296,8 +298,10 @@ The following attributes are exported:
 * `project_id` - The ID of the project.
 * `service_endpoint_name` - The Service Endpoint name.
 * `service_principal_id` - The Application(Client) ID of the Service Principal.
-* `workload_identity_federation_issuer` - The issuer if `service_endpoint_authentication_scheme` is set to `WorkloadIdentityFederation`. This looks like `https://vstoken.dev.azure.com/00000000-0000-0000-0000-000000000000`, where the GUID is the Organization ID of your Azure DevOps Organisation.
-* `workload_identity_federation_subject` - The subject if `service_endpoint_authentication_scheme` is set to `WorkloadIdentityFederation`. This looks like `sc://<organisation>/<project>/<service-connection-name>`.
+* `workload_identity_federation_issuer` - The issuer returned by Azure DevOps for a federated connection.
+* `workload_identity_federation_subject` - The subject returned by Azure DevOps for a federated connection.
+
+Use both values exactly as returned when configuring the federated credential. [Issuer and subject formats](https://learn.microsoft.com/en-us/azure/devops/pipelines/release/troubleshoot-workload-identity) can differ between older connections and connections using a Microsoft Entra issuer.
 
 ## Relevant Links
 

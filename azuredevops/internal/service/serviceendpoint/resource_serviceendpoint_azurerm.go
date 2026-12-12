@@ -1,8 +1,10 @@
 package serviceendpoint
 
 import (
+	"context"
 	"fmt"
 	"maps"
+	"os"
 	"strings"
 	"time"
 
@@ -24,10 +26,11 @@ const endpointValidationTimeoutSeconds = 60 * time.Second
 // ResourceServiceEndpointAzureRM schema and implementation for AzureRM service endpoint resource
 func ResourceServiceEndpointAzureRM() *schema.Resource {
 	r := &schema.Resource{
-		Create: resourceServiceEndpointAzureRMCreate,
-		Read:   resourceServiceEndpointAzureRMRead,
-		Update: resourceServiceEndpointAzureRMUpdate,
-		Delete: resourceServiceEndpointAzureRMDelete,
+		Create:        resourceServiceEndpointAzureRMCreate,
+		CustomizeDiff: planAzureRMScope,
+		Read:          resourceServiceEndpointAzureRMRead,
+		Update:        resourceServiceEndpointAzureRMUpdate,
+		Delete:        resourceServiceEndpointAzureRMDelete,
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(2 * time.Minute),
 			Read:   schema.DefaultTimeout(1 * time.Minute),
@@ -58,14 +61,14 @@ func ResourceServiceEndpointAzureRM() *schema.Resource {
 		"azurerm_subscription_id": {
 			Type:        schema.TypeString,
 			Optional:    true,
-			DefaultFunc: schema.EnvDefaultFunc("ARM_SUBSCRIPTION_ID", nil),
+			Computed:    true,
 			Description: "The Azure subscription Id which should be used.",
 		},
 
 		"azurerm_subscription_name": {
 			Type:          schema.TypeString,
 			Optional:      true,
-			DefaultFunc:   schema.EnvDefaultFunc("ARM_SUBSCRIPTION_NAME", nil),
+			Computed:      true,
 			Description:   "The Azure subscription name which should be used.",
 			ConflictsWith: []string{"azurerm_management_group_id"},
 		},
@@ -74,7 +77,7 @@ func ResourceServiceEndpointAzureRM() *schema.Resource {
 		"azurerm_management_group_id": {
 			Type:          schema.TypeString,
 			Optional:      true,
-			DefaultFunc:   schema.EnvDefaultFunc("ARM_MGMT_GROUP_ID", nil),
+			Computed:      true,
 			Description:   "The Azure managementGroup Id which should be used.",
 			ConflictsWith: []string{"azurerm_subscription_id", "resource_group"},
 		},
@@ -82,7 +85,7 @@ func ResourceServiceEndpointAzureRM() *schema.Resource {
 		"azurerm_management_group_name": {
 			Type:          schema.TypeString,
 			Optional:      true,
-			DefaultFunc:   schema.EnvDefaultFunc("ARM_MGMT_GROUP_NAME", nil),
+			Computed:      true,
 			Description:   "The Azure managementGroup name which should be used.",
 			ConflictsWith: []string{"azurerm_subscription_id", "resource_group"},
 		},
@@ -263,10 +266,14 @@ func resourceServiceEndpointAzureRMRead(d *schema.ResourceData, m interface{}) e
 			d.SetId("")
 			return nil
 		}
-		return fmt.Errorf("looking up service endpoint given ID (%v) and project ID (%v): %v", getArgs.EndpointId, getArgs.Project, err)
+		return fmt.Errorf("looking up service endpoint given ID (%v) and project ID (%v): %v", getArgs.EndpointId, *getArgs.Project, err)
 	}
 	if serviceEndpoint == nil || serviceEndpoint.Id == nil {
-		return fmt.Errorf("unexpected nil service endpoint, ID: (%v), project ID: (%v)", getArgs.EndpointId, getArgs.Project)
+		return fmt.Errorf("unexpected nil service endpoint, ID: (%v), project ID: (%v)", getArgs.EndpointId, *getArgs.Project)
+	}
+
+	if serviceEndpoint.Authorization == nil || serviceEndpoint.Authorization.Parameters == nil || serviceEndpoint.Authorization.Scheme == nil {
+		return fmt.Errorf("incomplete Azure Resource Manager service connection authorization for endpoint %v", getArgs.EndpointId)
 	}
 
 	d.Set("features", writeonly.Get(d, "features"))
@@ -285,6 +292,17 @@ func resourceServiceEndpointAzureRMUpdate(d *schema.ResourceData, m interface{})
 		return fmt.Errorf(errMsgTfConfigRead, err)
 	}
 
+	// Azure DevOps masks secrets on read. A metadata update must not replay
+	// stale state or an unchanged write-only input after an external rotation.
+	if *serviceEndpoint.Authorization.Scheme == string(ServicePrincipal) && (*serviceEndpoint.Data)["creationMode"] == string(Manual) && !d.HasChange("credentials") {
+		// The API requires the field to be present even for a masked value.
+		for _, field := range []string{"serviceprincipalkey", "servicePrincipalCertificate"} {
+			if _, ok := (*serviceEndpoint.Authorization.Parameters)[field]; ok {
+				(*serviceEndpoint.Authorization.Parameters)[field] = ""
+			}
+		}
+	}
+
 	if shouldValidate(endpointFeatures(d)) {
 		if err := validateServiceEndpoint(clients, serviceEndpoint, writeonly.Get(d, "project_id").(string), endpointValidationTimeoutSeconds); err != nil {
 			return err
@@ -300,12 +318,7 @@ func resourceServiceEndpointAzureRMUpdate(d *schema.ResourceData, m interface{})
 
 func resourceServiceEndpointAzureRMDelete(d *schema.ResourceData, m interface{}) error {
 	clients := m.(*client.AggregatedClient)
-	serviceEndpoint, err := expandServiceEndpointAzureRM(d)
-	if err != nil {
-		return fmt.Errorf(errMsgTfConfigRead, err)
-	}
-
-	return deleteServiceEndpoint(clients, serviceEndpoint, d.Timeout(schema.TimeoutDelete))
+	return deleteServiceEndpoint(clients, doBaseExpansion(d), d.Timeout(schema.TimeoutDelete))
 }
 
 // Convert internal Terraform data structure to an AzDO data structure
@@ -322,12 +335,7 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 	mgmtGrpName := writeonly.Get(d, "azurerm_management_group_name").(string)
 	environment := writeonly.Get(d, "environment").(string)
 
-	scopeLevelMap := map[string][]string{
-		"subscription":    {subId, subName},
-		"managementGroup": {mgmtGrpId, mgmtGrpName},
-	}
-
-	if err := validateScopeLevel(scopeLevelMap); err != nil {
+	if err := validateAzureRMScope(subId, subName, mgmtGrpId, mgmtGrpName); err != nil {
 		return nil, err
 	}
 
@@ -559,25 +567,68 @@ func flattenServiceEndpointAzureRM(d *schema.ResourceData, serviceEndpoint *serv
 	}
 }
 
-// Validation function to ensure either Subscription or ManagementGroup scopeLevels are set correctly
-func validateScopeLevel(scopeMap map[string][]string) error {
-	// Check for empty
-	if strings.TrimSpace(strings.Join(scopeMap["subscription"], "")) == "" && strings.TrimSpace(strings.Join(scopeMap["managementGroup"], "")) == "" {
-		return fmt.Errorf("One of either subscription scoped (azurerm_subscription_id, azurerm_subscription_name) or managementGroup scoped (azurerm_management_ggroup_id, azurerm_management_group_name) details must be provided")
+// Scope defaults depend on other arguments. Independent schema defaults
+// would inject subscription settings into a management group and vice versa.
+func planAzureRMScope(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	configured := func(key string) bool {
+		if d.GetRawConfig().IsNull() {
+			_, ok := d.GetOk(key)
+			return ok
+		}
+		return !writeonly.Raw(d, key).IsNull()
 	}
-
-	// check for valid managementGroup details
-	var mgmtElementCount int
-	for _, ele := range scopeMap["managementGroup"] {
-		if ele == "" {
-			mgmtElementCount++
+	sub := configured("azurerm_subscription_id") || configured("azurerm_subscription_name") || configured("resource_group")
+	mg := configured("azurerm_management_group_id") || configured("azurerm_management_group_name")
+	if sub && mg {
+		return fmt.Errorf("subscription and management group scopes are mutually exclusive")
+	}
+	unknown := false
+	for _, field := range []struct {
+		key, env string
+		enabled  bool
+	}{
+		{"azurerm_subscription_id", "ARM_SUBSCRIPTION_ID", !mg},
+		{"azurerm_subscription_name", "ARM_SUBSCRIPTION_NAME", !mg},
+		{"azurerm_management_group_id", "ARM_MGMT_GROUP_ID", !sub},
+		{"azurerm_management_group_name", "ARM_MGMT_GROUP_NAME", !sub},
+	} {
+		if configured(field.key) {
+			unknown = unknown || !d.NewValueKnown(field.key)
+		} else {
+			value := ""
+			if field.enabled {
+				value = os.Getenv(field.env)
+			}
+			if err := d.SetNew(field.key, value); err != nil {
+				return err
+			}
 		}
 	}
-
-	if mgmtElementCount == 1 {
-		return fmt.Errorf("azurerm_management_group_id and azurerm_management_group_name must be provided")
+	if unknown {
+		return nil
 	}
+	return validateAzureRMScope(d.Get("azurerm_subscription_id").(string), d.Get("azurerm_subscription_name").(string),
+		d.Get("azurerm_management_group_id").(string), d.Get("azurerm_management_group_name").(string))
+}
 
+func validateAzureRMScope(subID, subName, mgID, mgName string) error {
+	if subID != "" || subName != "" {
+		if mgID != "" || mgName != "" {
+			return fmt.Errorf("subscription and management group scopes are mutually exclusive")
+		}
+		// Historically subscription ID alone was sufficient. A display name
+		// without an ID, however, cannot identify a subscription.
+		if strings.TrimSpace(subID) == "" {
+			return fmt.Errorf("azurerm_subscription_id is required for subscription scope")
+		}
+		return nil
+	}
+	if mgID == "" && mgName == "" {
+		return fmt.Errorf("provide either a subscription or a management group scope")
+	}
+	if strings.TrimSpace(mgID) == "" || strings.TrimSpace(mgName) == "" {
+		return fmt.Errorf("azurerm_management_group_id and azurerm_management_group_name must be provided together")
+	}
 	return nil
 }
 
