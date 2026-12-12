@@ -1,12 +1,14 @@
 package security
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"time"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/suppress"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -48,22 +50,23 @@ func ResourceGenericPermissions() *schema.Resource {
 				Required:     true,
 				ForceNew:     true,
 				ValidateFunc: validation.StringIsNotEmpty,
-				Description:  "The descriptor or identity ID of the principal (user or group)",
+				Description:  "The subject descriptor of the principal (user or group)",
 			},
 			"permissions": {
 				Type:     schema.TypeMap,
 				Required: true,
 				Elem: &schema.Schema{
 					Type:         schema.TypeString,
-					ValidateFunc: validation.StringInSlice([]string{"allow", "deny", "notset"}, false),
+					ValidateFunc: validation.StringInSlice([]string{"allow", "deny", "notset"}, true),
 				},
-				Description: "Map of permission names to values (allow, deny, or notset)",
+				DiffSuppressFunc: suppress.CaseDifference,
+				Description:      "Map of permission names to values (allow, deny, or notset)",
 			},
 			"replace": {
 				Type:        schema.TypeBool,
 				Optional:    true,
 				Default:     true,
-				Description: "Replace existing permissions (true) or merge with existing (true)",
+				Description: "Replace existing permissions (true) or merge with existing (false)",
 			},
 		},
 	}
@@ -253,8 +256,10 @@ func resourceGenericPermissionsRead(d *schema.ResourceData, m interface{}) error
 	// Resolve the subject descriptor to an identity descriptor
 	identityDescriptor, err := resolveIdentityDescriptor(clients, principal)
 	if err != nil {
+		if !errors.Is(err, errPrincipalNotFound) {
+			return err
+		}
 		d.SetId("")
-		log.Printf("[INFO] Unable to resolve identity for principal %s. Removing from state: %v", principal, err)
 		return nil
 	}
 
@@ -362,9 +367,10 @@ func resourceGenericPermissionsDelete(d *schema.ResourceData, m interface{}) err
 	// Resolve the subject descriptor to an identity descriptor
 	identityDescriptor, err := resolveIdentityDescriptor(clients, principal)
 	if err != nil {
-		// If we can't resolve the identity, the principal may no longer exist, so nothing to delete
-		log.Printf("[INFO] Unable to resolve identity for principal %s during delete, assuming already removed: %v", principal, err)
-		return nil
+		if errors.Is(err, errPrincipalNotFound) {
+			return nil
+		}
+		return err
 	}
 
 	// Get namespace details
@@ -539,6 +545,8 @@ func resourceGenericPermissionsDelete(d *schema.ResourceData, m interface{}) err
 	return nil
 }
 
+var errPrincipalNotFound = errors.New("principal not found")
+
 // resolveIdentityDescriptor resolves a subject descriptor (e.g., vssgp.Uy0xLTkt...)
 // to an identity descriptor (e.g., Microsoft.IdentityModel.Claims.ClaimsIdentity;...)
 // which is required by the security API for setting ACEs.
@@ -547,22 +555,21 @@ func resolveIdentityDescriptor(clients *client.AggregatedClient, subjectDescript
 		SubjectDescriptors: &subjectDescriptor,
 	})
 	if err != nil {
-		return "", fmt.Errorf("reading identity for subject descriptor: %v", err)
+		return "", fmt.Errorf("reading identity for subject descriptor: %w", err)
 	}
 
-	if identities == nil || len(*identities) == 0 {
-		return "", fmt.Errorf("no identity found for subject descriptor '%s'", subjectDescriptor)
+	if identities == nil || len(*identities) > 1 {
+		return "", fmt.Errorf("invalid identity response for requested principal")
 	}
-
+	if len(*identities) == 0 || (*identities)[0] == (identity.Identity{}) {
+		return "", errPrincipalNotFound
+	}
 	id := (*identities)[0]
-	if id.Descriptor == nil {
-		return "", fmt.Errorf("identity descriptor is nil for subject descriptor '%s'", subjectDescriptor)
+	if id.Descriptor == nil || strings.TrimSpace(*id.Descriptor) == "" || (id.SubjectDescriptor != nil && *id.SubjectDescriptor != subjectDescriptor) {
+		return "", fmt.Errorf("missing or inconsistent identity descriptor for requested principal")
 	}
-
-	// Check if identity is active
 	if id.IsActive != nil && !*id.IsActive {
 		return "", fmt.Errorf("identity for subject descriptor '%s' is not active", subjectDescriptor)
 	}
-
 	return *id.Descriptor, nil
 }
