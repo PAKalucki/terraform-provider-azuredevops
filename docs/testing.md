@@ -9,6 +9,7 @@ that must not create remote resources.
 make build
 make test
 make coverage
+python3 -B -m unittest discover -s tests/e2e
 python3 tests/e2e/run.py
 make terrafmt-check
 make lint
@@ -94,6 +95,12 @@ It checks remote masking, the disabled pipeline and zero builds, imports a share
 in isolated state, removes it to induce drift, restores and renames it, then
 proves an independent share survives removal. Both runs scan Terraform output,
 state, backups and decompressed plans for random test secrets.
+
+After each apply, the runner immediately creates a fresh plan with refresh
+enabled and the same inputs. A managed resource change, refresh drift,
+output change or incomplete plan fails the test. This includes the apply that
+repairs the deliberately removed share. After teardown, the runner verifies
+that a second destroy plan is empty and that no managed objects remain in state.
 
 Enable the daily 03:37 UTC run with the **repository** variable
 `E2E_NIGHTLY=true` after both runs pass. Delete the variable to disable it.

@@ -52,6 +52,25 @@ def check_schema(schema):
     print(f"PASS fixture validation and {len(actual)} sensitive write-only fields")
 
 
+def check_plan(data, name, action=None, expected=()):
+    # A refresh can report remote drift even if Terraform proposes no writes.
+    # Keep before/after values and provider diagnostics out of CI logs.
+    require(data.get("complete") is True and not data.get("errored") and not data.get("deferred_changes"),
+            f"Incomplete plan in {name}")
+    changes = {r["address"]: r["change"]["actions"] for r in data.get("resource_changes", [])
+               if r["mode"] == "managed" and r["change"]["actions"] != ["no-op"]}
+    require(changes == {addr: [action] for addr in expected},
+            f"Unexpected changes in {name} during {action or 'no-op'} {changes}")
+    if action is None:
+        drift = [r["address"] for r in data.get("resource_drift", [])
+                 if r["change"]["actions"] != ["no-op"]]
+        require(not drift, f"Unexpected refresh drift in {name} {drift}")
+        outputs = [key for key, change in data.get("output_changes", {}).items()
+                   if change["actions"] != ["no-op"]]
+        require(not outputs, f"Unexpected output changes in {name} {outputs}")
+    print(f"PASS {name} {action or 'no-op'} plan ({len(changes)} changes)")
+
+
 class Terraform:
     def __init__(self, path, fixture, env, canaries):
         path.mkdir()
@@ -89,7 +108,7 @@ class Terraform:
         return p.stdout
 
     def plan(self, action=None, expected=(), destroy=False):
-        args = ["plan", "-input=false", "-no-color", "-out=checked.tfplan"]
+        args = ["plan", "-refresh=true", "-input=false", "-no-color", "-out=checked.tfplan"]
         if destroy:
             args.append("-destroy")
         self.cli(*args)
@@ -98,14 +117,13 @@ class Terraform:
             for name in archive.namelist():
                 self.scan(archive.read(name))
         data = json.loads(self.cli("show", "-json", "checked.tfplan"))
-        changes = {r["address"]: r["change"]["actions"] for r in data["resource_changes"]
-                   if r["mode"] == "managed" and r["change"]["actions"] != ["no-op"]}
-        require(changes == {addr: [action] for addr in expected},
-                f"Unexpected changes in {self.path.name} during {action or 'no-op'} {changes}")
-        print(f"PASS {self.path.name} {action or 'no-op'} plan ({len(changes)} changes)")
+        check_plan(data, self.path.name, action, expected)
 
-    def apply(self):
+    def apply(self, *, destroy=False):
         self.cli("apply", "-input=false", "-no-color", "-parallelism=1", "checked.tfplan")
+        # Check convergence before changing inputs or touching another fixture.
+        # A normal plan after teardown would propose recreating the fixture.
+        self.plan(destroy=destroy)
 
     def resources(self):
         if not (self.path / "terraform.tfstate").exists():
@@ -119,7 +137,7 @@ class Terraform:
         if managed:
             require(set(managed) <= CREATE | {SHARE}, "Unexpected object in disposable state")
             self.plan("delete", managed, destroy=True)
-            self.apply()
+            self.apply(destroy=True)
             require(not self.resources(), "Nonempty state after destroy")
         require(not self.leaked, "A secret appeared in Terraform output, state or saved plan")
 
@@ -255,13 +273,11 @@ def lifecycle(tmp, env):
             # Deliberately leave a known group for the orphan recovery check.
             owner.cli("state", "rm", "azuredevops_variable_group.test")
             raise CleanupCheck()
-        owner.plan()
         owner.env["TF_VAR_secret"] = canaries[1]
         owner.plan()
         owner.env["TF_VAR_revision"] = "2"
         owner.plan("update", ROTATE)
         owner.apply()
-        owner.plan()
         api.verify_secrets(owner.resources())
         endpoint = resources["azuredevops_serviceendpoint_generic.test"]["id"]
         env.update(TF_VAR_endpoint=endpoint, TF_VAR_suffix="initial", TF_VAR_target="target")
@@ -271,7 +287,6 @@ def lifecycle(tmp, env):
         try:
             target.plan("create", {SHARE})
             target.apply()
-            target.plan()
             api.shares(endpoint, {"owner", "target"})
             # Import into isolated state and remove only this known share to simulate drift.
             imported = Terraform(tmp / "import", HERE / "share", env, canaries)
@@ -286,7 +301,6 @@ def lifecycle(tmp, env):
             target.env["TF_VAR_suffix"] = "renamed"
             target.plan("update", {SHARE})
             target.apply()
-            target.plan()
             api.shares(endpoint, set(api.projects))
             target.destroy()
             independent.plan()
