@@ -132,3 +132,18 @@ Azure DevOps Branch Policies can be imported using the project ID and policy con
 ```sh
 terraform import azuredevops_branch_policy_min_reviewers.example 00000000-0000-0000-0000-000000000000/0
 ```
+
+### Recover a policy recreated outside Terraform
+
+Terraform tracks the project and policy configuration ID. Changes to managed
+settings on the same ID appear as updates. If someone deletes and recreates the
+policy, Terraform plans a create because the replacement has a new ID. Multiple
+policies can share the same scopes, so Terraform never adopts one by scope alone.
+
+1. Before applying, verify the old ID is gone. Check the replacement's project,
+   policy type, complete list of scopes and settings. Confirm that no other
+   Terraform resource manages it.
+2. Back up the state. If the address still tracks the deleted ID, run
+   `terraform state rm <address>` for that address only.
+3. Run the import command above with the replacement ID. Review `terraform plan`
+   before applying any changes.

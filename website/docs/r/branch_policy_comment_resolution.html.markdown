@@ -107,3 +107,9 @@ Azure DevOps Branch Policies can be imported using the project ID and policy con
 ```sh
 terraform import azuredevops_branch_policy_comment_resolution.example 00000000-0000-0000-0000-000000000000/0
 ```
+
+Terraform tracks the policy by project and configuration ID. If someone recreates
+it, verify the old ID is gone and check the new policy's ownership, type, scopes
+and settings. Policies can share scopes. Back up state, remove only the stale
+binding with `terraform state rm <address>` if still present, then import the
+replacement ID and review `terraform plan` before applying.

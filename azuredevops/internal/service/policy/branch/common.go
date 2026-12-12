@@ -3,6 +3,8 @@ package branch
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -117,12 +119,62 @@ func genBasePolicyResource(crudArgs *policyCrudArgs) *schema.Resource {
 	}
 }
 
+type policyScope struct {
+	RepositoryID      string `json:"repositoryId,omitempty"`
+	RepositoryRefName string `json:"refName,omitempty"`
+	MatchType         string `json:"matchKind,omitempty"`
+}
+
 type commonPolicySettings struct {
-	Scopes []struct {
-		RepositoryID      string `json:"repositoryId,omitempty"`
-		RepositoryRefName string `json:"refName,omitempty"`
-		MatchType         string `json:"matchKind,omitempty"`
-	} `json:"scope"`
+	Scopes []policyScope `json:"scope"`
+}
+
+func scopeCounts(config *policy.PolicyConfiguration) map[policyScope]int {
+	var settings commonPolicySettings
+	raw, err := json.Marshal(config.Settings)
+	if err != nil || json.Unmarshal(raw, &settings) != nil {
+		return nil
+	}
+	counts := make(map[policyScope]int, len(settings.Scopes))
+	for _, scope := range settings.Scopes {
+		scope.MatchType = strings.ToLower(scope.MatchType)
+		scope.RepositoryID = strings.ToLower(scope.RepositoryID)
+		// Git refs are case sensitive. Preserve duplicate scopes and ignore order.
+		counts[scope]++
+	}
+	return counts
+}
+
+// Different policies can intentionally share the same scopes. Only look for
+// possible replacements after Azure DevOps rejects a create, never during refresh.
+func policyConflictHint(clients *client.AggregatedClient, projectID *string, config *policy.PolicyConfiguration) string {
+	want := scopeCounts(config)
+	if len(want) == 0 {
+		return ""
+	}
+	found, err := clients.PolicyClient.GetPolicyConfigurations(clients.Ctx, policy.GetPolicyConfigurationsArgs{
+		Project: projectID, PolicyType: config.Type.Id,
+	})
+	if err != nil || found == nil || found.ContinuationToken != "" {
+		return ""
+	}
+	var match *int
+	for i := range found.Value {
+		candidate := &found.Value[i]
+		if candidate.Id == nil || converter.ToBool(candidate.IsDeleted, false) ||
+			candidate.Type == nil || candidate.Type.Id == nil || *candidate.Type.Id != *config.Type.Id ||
+			!maps.Equal(want, scopeCounts(candidate)) {
+			continue
+		}
+		if match != nil {
+			return ". Found multiple policies with the same type and scopes. Verify ownership and settings before importing any policy"
+		}
+		match = candidate.Id
+	}
+	if match == nil {
+		return ""
+	}
+	return fmt.Sprintf(". Policy %s/%d has the same type and scopes. Verify its ownership and settings before importing it", *projectID, *match)
 }
 
 // baseFlattenFunc flattens each of the base elements of the schema
@@ -256,9 +308,16 @@ func genPolicyCreateFunc(crudArgs *policyCrudArgs) schema.CreateFunc { //nolint:
 			Project:       projectID,
 		})
 		if err != nil {
-			return fmt.Errorf("creating policy in Azure DevOps: %+v", err)
+			var hint string
+			if utils.ResponseWasStatusCode(err, http.StatusConflict) ||
+				(utils.ResponseWasStatusCode(err, http.StatusBadRequest) && utils.ResponseContainsStatusMessage(err, "already exists", "duplicate policy")) {
+				hint = policyConflictHint(clients, projectID, policyConfig)
+			}
+			return fmt.Errorf("creating policy in Azure DevOps: %w%s", err, hint)
 		}
-
+		if createdPolicy == nil || createdPolicy.Id == nil {
+			return fmt.Errorf("creating policy in Azure DevOps returned no policy ID")
+		}
 		d.SetId(strconv.Itoa(*createdPolicy.Id))
 		return genPolicyReadFunc(crudArgs)(d, m)
 	}
@@ -279,13 +338,22 @@ func genPolicyReadFunc(crudArgs *policyCrudArgs) schema.ReadFunc { //nolint:stat
 			ConfigurationId: &policyID,
 		})
 
-		if utils.ResponseWasNotFound(err) || (policyConfig != nil && *policyConfig.IsDeleted) {
+		if utils.ResponseWasNotFound(err) || (err == nil && policyConfig != nil && converter.ToBool(policyConfig.IsDeleted, false)) {
 			d.SetId("")
 			return nil
 		}
 
 		if err != nil {
-			return fmt.Errorf("looking up build policy configuration with ID (%v) and project ID (%v): %v", policyID, projectID, err)
+			return fmt.Errorf("looking up branch policy configuration with ID (%v) and project ID (%v): %w", policyID, projectID, err)
+		}
+		if policyConfig == nil || policyConfig.Id == nil || *policyConfig.Id != policyID {
+			return fmt.Errorf("expected branch policy ID %d in project %s", policyID, projectID)
+		}
+		if policyConfig.Type == nil || policyConfig.Type.Id == nil || *policyConfig.Type.Id != crudArgs.PolicyType {
+			return fmt.Errorf("branch policy %s/%d does not have the expected policy type %s", projectID, policyID, crudArgs.PolicyType)
+		}
+		if _, ok := policyConfig.Settings.(map[string]interface{}); !ok {
+			return fmt.Errorf("branch policy %s/%d returned invalid settings", projectID, policyID)
 		}
 
 		return crudArgs.FlattenFunc(d, policyConfig, &projectID)
