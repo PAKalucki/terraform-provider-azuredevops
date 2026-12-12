@@ -9,8 +9,6 @@ description: |-
 
 Manages permissions for a Service Endpoint
 
-~> **Note** Permissions can be assigned to group principals and not to single user principals.
-
 ## Permission levels
 
 Permission for Service Endpoints within Azure DevOps can be applied on two different levels.
@@ -73,9 +71,9 @@ The following arguments are supported:
 
 * `project_id` - (Required) The ID of the project.
 
-* `principal` - (Required) The **group** principal to assign the permissions.
+* `principal` - (Required) The subject descriptor of a user, service identity or group. Use `data.azuredevops_group.example.descriptor` or `data.azuredevops_identity_group.example.subject_descriptor`. A group UUID or legacy identity descriptor cannot be used here.
 
-* `permissions` - (Required) the permissions to assign. The following permissions are available.
+* `permissions` - (Required) Map of actions to `Allow`, `Deny` or `NotSet`. Values are case-insensitive. Removing an action from a previously applied map clears its explicit permission, allowing inheritance. Other actions and principals are preserved.
 
     | Permission        | Description                         |
     |-------------------|-------------------------------------|
@@ -89,7 +87,7 @@ The following arguments are supported:
 
 * `serviceendpoint_id` - (Optional) The id of the service endpoint to assign the permissions.
 
-* `replace` - (Optional) Replace (`true`) or merge (`false`) the permissions. Default: `true`
+* `replace` - (Optional) With the default `true`, the provider updates the configured actions in the existing entry. Set to `false` to request server-side merge. Removing actions requires writing the updated entry in either mode because a merge cannot clear bits.
 
 ## Relevant Links
 

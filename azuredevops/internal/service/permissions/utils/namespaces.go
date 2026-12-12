@@ -301,44 +301,17 @@ func (sn *SecurityNamespace) tryGetIdentitiesFromSubjects(principal *[]string) (
 }
 
 func (sn *SecurityNamespace) getIdentitiesFromSubjects(principal *[]string) (*[]identity.Identity, error) {
-	if principal == nil || len(*principal) == 0 {
-		return nil, fmt.Errorf("principal is nil or empty")
-	}
-
-	descriptors := linq.From(*principal).
-		Aggregate(func(r interface{}, i interface{}) interface{} {
-			if r.(string) == "" {
-				return i
-			}
-			return r.(string) + "," + i.(string)
-		}).(string)
-
-	idlist, err := sn.identityClient.ReadIdentities(sn.context, identity.ReadIdentitiesArgs{
-		SubjectDescriptors: converter.String(descriptors),
-	})
+	idlist, err := sn.tryGetIdentitiesFromSubjects(principal)
 	if err != nil {
 		return nil, err
 	}
-
-	if idlist == nil || len(*idlist) == 0 {
-		return nil, fmt.Errorf("No identity information for defined principals [%s]", descriptors)
-	}
-
-	var emptyId identity.Identity
-	linq.From(*idlist).Where(func(ele interface{}) bool {
-		if val, ok := ele.(identity.Identity); ok {
-			if val == emptyId {
-				return false
-			}
-			if val.IsActive == nil || val.IsActive != nil && *val.IsActive {
-				return true
-			}
-		}
-		return false
-	}).ToSlice(idlist)
-
 	if len(*idlist) != len(*principal) {
-		return nil, fmt.Errorf("Failed to load identity information for defined principals [%s]", descriptors)
+		return nil, fmt.Errorf("failed to load identity information for requested principals")
+	}
+	for _, id := range *idlist {
+		if id.SubjectDescriptor == nil || *id.SubjectDescriptor == "" {
+			return nil, fmt.Errorf("missing subject descriptor for requested principal")
+		}
 	}
 	return idlist, nil
 }
@@ -387,10 +360,13 @@ func (sn *SecurityNamespace) SetPrincipalPermissions(permissionList *[]SetPrinci
 	}
 
 	var aceMap map[string]security.AccessControlEntry
-	if acl == nil || acl.AcesDictionary == nil {
+	if acl == nil {
 		// create a dummy ACE map, so that we always create new ACE entries below
 		aceMap = map[string]security.AccessControlEntry{}
 	} else {
+		if acl.AcesDictionary == nil || *acl.AcesDictionary == nil {
+			return fmt.Errorf("missing entries in access control list")
+		}
 		aceMap = *acl.AcesDictionary
 	}
 
@@ -406,18 +382,16 @@ func (sn *SecurityNamespace) SetPrincipalPermissions(permissionList *[]SetPrinci
 		}
 
 		log.Printf("[TRACE] Checking ACE list for descriptor [%s]", subjectDescriptor)
-		var aceItem *security.AccessControlEntry
-		ace, update := aceMap[*desc.Descriptor]
-		if !update {
-			log.Printf("[TRACE] Creating new ACE for subject [%s]", subjectDescriptor)
-			aceItem = new(security.AccessControlEntry)
-			aceItem.Allow = new(int)
-			aceItem.Deny = new(int)
-			aceItem.Descriptor = desc.Descriptor
-		} else {
-			// update existing ACE for principal
-			log.Printf("[TRACE] Updating ACE for descriptor [%s]", *desc.Descriptor)
-			aceItem = &ace
+		// Construct a write payload from explicit bits only. Never copy inherited
+		// or effective permissions back into an ACE.
+		aceItem := security.AccessControlEntry{Descriptor: desc.Descriptor, Allow: new(int), Deny: new(int)}
+		if ace, found := aceMap[*desc.Descriptor]; found {
+			if ace.Allow == nil || ace.Deny == nil || (ace.Descriptor != nil && *ace.Descriptor != *desc.Descriptor) {
+				return fmt.Errorf("incomplete or inconsistent access control entry for descriptor [%s]", *desc.Descriptor)
+			}
+			*aceItem.Allow, *aceItem.Deny = *ace.Allow, *ace.Deny
+		} else if len(aceMap) > 0 && len(descriptorList) == 1 {
+			return fmt.Errorf("unexpected access control entries for descriptor [%s]", *desc.Descriptor)
 		}
 
 		for key, value := range principalPermissions.PrincipalPermission.Permissions {
@@ -432,13 +406,9 @@ func (sn *SecurityNamespace) SetPrincipalPermissions(permissionList *[]SetPrinci
 						return names
 					}(), ", "))
 			}
-			if aceItem.Deny == nil {
-				aceItem.Deny = new(int)
+			if actionDef.Bit == nil || *actionDef.Bit <= 0 || (*actionDef.Bit&(*actionDef.Bit-1)) != 0 {
+				return fmt.Errorf("invalid bit for permission %q", key)
 			}
-			if aceItem.Allow == nil {
-				aceItem.Allow = new(int)
-			}
-
 			switch strings.ToLower(string(value)) {
 			case "deny":
 				*aceItem.Allow = (*aceItem.Allow) &^ (*actionDef.Bit)
@@ -462,7 +432,7 @@ func (sn *SecurityNamespace) SetPrincipalPermissions(permissionList *[]SetPrinci
 		}{
 			Token:                &sn.token,
 			Merge:                &bMerge,
-			AccessControlEntries: &[]security.AccessControlEntry{*aceItem},
+			AccessControlEntries: &[]security.AccessControlEntry{aceItem},
 		}
 
 		_, err = sn.securityClient.SetAccessControlEntries(sn.context, security.SetAccessControlEntriesArgs{
@@ -550,6 +520,8 @@ func (sn *SecurityNamespace) GetPrincipalPermissions(principal *[]string) (*[]Pr
 				return nil, fmt.Errorf("missing bit for permission %q", actionName)
 			}
 			switch {
+			case (*ace.Allow)&(*ace.Deny)&(*actionDef.Bit) != 0:
+				return nil, fmt.Errorf("conflicting explicit permission bits for action %q", actionName)
 			case (*ace.Allow)&(*actionDef.Bit) != 0:
 				subjectPerm.Permissions[ActionName(actionName)] = PermissionTypeValues.Allow
 			case (*ace.Deny)&(*actionDef.Bit) != 0:

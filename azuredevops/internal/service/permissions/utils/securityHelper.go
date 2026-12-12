@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -10,8 +11,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
-// SetPrincipalPermissions sets permissions for a specific security namespac
-func SetPrincipalPermissions(d *schema.ResourceData, sn *SecurityNamespace, forcePermission *PermissionType, forceReplace bool) error {
+// SetPrincipalPermissions sets permissions for a specific security namespace.
+func SetPrincipalPermissions(d *schema.ResourceData, sn *SecurityNamespace, forcePermission *PermissionType, forceReplace bool, removed ...ActionName) error {
 	principal, ok := d.GetOk("principal")
 	if !ok {
 		return fmt.Errorf("Failed to get 'principal' from schema")
@@ -34,6 +35,9 @@ func SetPrincipalPermissions(d *schema.ResourceData, sn *SecurityNamespace, forc
 			permissionMap[ActionName(key)] = PermissionType(elem.(string))
 		}
 	}
+	for _, key := range removed {
+		permissionMap[key] = PermissionTypeValues.NotSet
+	}
 	setPermissions := []SetPrincipalPermission{
 		{
 			Replace: bReplace.(bool),
@@ -44,7 +48,19 @@ func SetPrincipalPermissions(d *schema.ResourceData, sn *SecurityNamespace, forc
 		},
 	}
 
-	if err := sn.SetPrincipalPermissions(&setPermissions); err != nil {
+	operation := schema.TimeoutUpdate
+	if forcePermission != nil {
+		operation = schema.TimeoutDelete
+	} else if d.IsNewResource() || d.Id() == "" {
+		operation = schema.TimeoutCreate
+	}
+	timeout := d.Timeout(operation)
+	ctx, cancel := context.WithTimeout(sn.context, timeout)
+	defer cancel()
+	// Bound the SDK calls as well as the wait between checks.
+	scoped := *sn
+	scoped.context = ctx
+	if err := scoped.SetPrincipalPermissions(&setPermissions); err != nil {
 		return err
 	}
 
@@ -53,38 +69,40 @@ func SetPrincipalPermissions(d *schema.ResourceData, sn *SecurityNamespace, forc
 		Target:  []string{"Synched"},
 		Refresh: func() (interface{}, string, error) {
 			state := "Waiting"
-			currentPermissions, err := sn.GetPrincipalPermissions(&[]string{
+			currentPermissions, err := scoped.GetPrincipalPermissions(&[]string{
 				principal.(string),
 			})
 			if err != nil {
-				return nil, "", fmt.Errorf("Reading permissions for principal %s: %+v", err, principal.(string))
+				return nil, "", fmt.Errorf("reading permissions for principal %s: %w", principal, err)
 			}
-			if len(*currentPermissions) != 1 {
-				return nil, "", fmt.Errorf("Received multiple permission sets for principal [%s] from backend. Expected single value.", principal.(string))
+			if currentPermissions == nil || len(*currentPermissions) == 0 {
+				// A missing entry cannot confirm a grant or denial. Azure DevOps
+				// can remove an entry entirely after its last explicit bit clears.
+				for _, value := range permissionMap {
+					if !strings.EqualFold(string(value), string(PermissionTypeValues.NotSet)) {
+						return state, state, nil
+					}
+				}
+				return "Synched", "Synched", nil
+			}
+			if len(*currentPermissions) != 1 || (*currentPermissions)[0].SubjectDescriptor != principal.(string) {
+				return nil, "", fmt.Errorf("unexpected permission set for principal [%s]", principal.(string))
 			}
 
-			bInsnyc := false
-			for key := range permissionMap {
-				value, ok := ((*currentPermissions)[0]).Permissions[key]
-				bInsnyc = ok && strings.EqualFold(string(permissionMap[key]), string(value))
-				if !bInsnyc {
-					break
+			for key, want := range permissionMap {
+				value, ok := (*currentPermissions)[0].Permissions[key]
+				if !ok || !strings.EqualFold(string(want), string(value)) {
+					return state, state, nil
 				}
 			}
-			if bInsnyc {
-				state = "Synched"
-			}
-
-			return state, state, nil
+			return "Synched", "Synched", nil
 		},
-		Timeout:                   60 * time.Minute,
-		MinTimeout:                5 * time.Second,
-		Delay:                     5 * time.Second,
-		ContinuousTargetOccurence: 1,
+		Timeout:    timeout,
+		MinTimeout: 5 * time.Second,
 	}
 
-	if _, err := stateConf.WaitForState(); err != nil { //nolint:staticcheck
-		return fmt.Errorf("waiting for permission update. %v ", err)
+	if _, err := stateConf.WaitForStateContext(ctx); err != nil {
+		return fmt.Errorf("waiting for permission update: %w", err)
 	}
 
 	d.SetId(fmt.Sprintf("%s/%s", sn.token, principal.(string)))
@@ -111,7 +129,7 @@ func GetPrincipalPermissions(d *schema.ResourceData, sn *SecurityNamespace) (*Pr
 	if principalPermissions == nil || len(*principalPermissions) == 0 {
 		return nil, nil
 	}
-	if len(*principalPermissions) != 1 {
+	if len(*principalPermissions) != 1 || (*principalPermissions)[0].SubjectDescriptor != principalList[0] {
 		return nil, fmt.Errorf("Failed to retrieve current permissions for principal [%s]", principalList[0])
 	}
 	for key := range ((*principalPermissions)[0]).Permissions {

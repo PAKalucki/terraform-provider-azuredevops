@@ -1,6 +1,7 @@
 package permissions
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	securityhelper "github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/permissions/utils"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
@@ -23,6 +25,9 @@ func ResourceBuildDefinitionPermissions() *schema.Resource {
 		Read:   resourceBuildDefinitionPermissionsRead,
 		Update: resourceBuildDefinitionPermissionsCreateOrUpdate,
 		Delete: resourceBuildDefinitionPermissionsDelete,
+		Importer: &schema.ResourceImporter{
+			StateContext: resourceBuildDefinitionPermissionsImport,
+		},
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(10 * time.Minute),
 			Read:   schema.DefaultTimeout(5 * time.Minute),
@@ -43,6 +48,49 @@ func ResourceBuildDefinitionPermissions() *schema.Resource {
 			},
 		}),
 	}
+}
+
+func resourceBuildDefinitionPermissionsImport(_ context.Context, d *schema.ResourceData, m interface{}) ([]*schema.ResourceData, error) {
+	parts := strings.Split(d.Id(), "/")
+	if len(parts) != 3 || uuid.Validate(parts[0]) != nil || strings.TrimSpace(parts[2]) == "" || strings.Contains(parts[2], ",") {
+		return nil, fmt.Errorf("expected project UUID/build definition ID/principal subject descriptor")
+	}
+	definitionID, err := strconv.Atoi(parts[1])
+	if err != nil || definitionID <= 0 {
+		return nil, fmt.Errorf("invalid build definition ID %q", parts[1])
+	}
+	for key, value := range map[string]interface{}{"project_id": parts[0], "build_definition_id": strconv.Itoa(definitionID), "principal": parts[2], "replace": true} {
+		if err := d.Set(key, value); err != nil {
+			return nil, err
+		}
+	}
+	sn, err := securityhelper.NewSecurityNamespace(d, m.(*client.AggregatedClient), securityhelper.SecurityNamespaceIDValues.Build, createBuildToken)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := sn.GetPrincipalPermissions(&[]string{parts[2]})
+	if err != nil {
+		return nil, err
+	}
+	if entries == nil || len(*entries) != 1 || (*entries)[0].SubjectDescriptor != parts[2] {
+		return nil, fmt.Errorf("expected one build permission entry for the requested principal")
+	}
+	// Read the explicit ACE only. Inherited rights and unknown action bits
+	// must remain outside Terraform management.
+	permissions := map[string]string{}
+	for key, value := range (*entries)[0].Permissions {
+		if value != securityhelper.PermissionTypeValues.NotSet {
+			permissions[string(key)] = string(value)
+		}
+	}
+	if len(permissions) == 0 {
+		return nil, fmt.Errorf("no explicit build permissions found for the requested principal")
+	}
+	if err := d.Set("permissions", permissions); err != nil {
+		return nil, err
+	}
+	d.SetId(sn.GetToken() + "/" + parts[2])
+	return []*schema.ResourceData{d}, nil
 }
 
 func resourceBuildDefinitionPermissionsCreateOrUpdate(d *schema.ResourceData, m interface{}) error {
@@ -117,6 +165,10 @@ func createBuildToken(d *schema.ResourceData, clients *client.AggregatedClient) 
 	})
 	if err != nil {
 		return "", err
+	}
+
+	if definition == nil || definition.Path == nil || *definition.Path == "" || (definition.Id != nil && *definition.Id != buildDefinitionID) {
+		return "", fmt.Errorf("incomplete or inconsistent response for build definition %d", buildDefinitionID)
 	}
 
 	var aclToken string

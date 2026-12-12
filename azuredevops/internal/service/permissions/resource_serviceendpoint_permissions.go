@@ -48,7 +48,16 @@ func resourceServiceEndpointPermissionsCreateOrUpdate(d *schema.ResourceData, m 
 		return err
 	}
 
-	if err := securityhelper.SetPrincipalPermissions(d, sn, nil, false); err != nil {
+	// Merge cannot clear an explicit grant or denial. Only clear actions
+	// tracked by this resource in the previous state.
+	previous, current := d.GetChange("permissions")
+	var removed []securityhelper.ActionName
+	for key := range previous.(map[string]interface{}) {
+		if _, configured := current.(map[string]interface{})[key]; !configured {
+			removed = append(removed, securityhelper.ActionName(key))
+		}
+	}
+	if err := securityhelper.SetPrincipalPermissions(d, sn, nil, len(removed) != 0, removed...); err != nil {
 		return err
 	}
 

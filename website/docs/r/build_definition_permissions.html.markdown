@@ -7,9 +7,9 @@ description: |-
 
 # azuredevops_build_definition_permissions
 
-Manages permissions for a Build Definition
+Manages explicit permissions for a build definition.
 
-~> **Note** Permissions can be assigned to group principals and not to single user principals.
+Creating this resource writes to the access control entry for the selected definition and principal, even when that entry already exists. This also applies with `replace = false`. If the configured actions already match, Terraform can adopt them without changing the permission bits. Destroy clears the managed actions. Use import to read existing permissions without writing to Azure DevOps.
 
 ## Example Usage
 
@@ -73,7 +73,7 @@ The following arguments are supported:
 
 * `project_id` - (Required) The ID of the project to assign the permissions.
 
-* `principal` - (Required) The **group** principal to assign the permissions.
+* `principal` - (Required) The subject descriptor of a user, service identity or group. Use `data.azuredevops_group.example.descriptor` or `data.azuredevops_identity_group.example.subject_descriptor`. A group UUID or legacy identity descriptor cannot be used here.
 
 * `build_definition_id` - (Required) The id of the build definition to assign the permissions.
 
@@ -101,7 +101,7 @@ The following arguments are supported:
 
 ---
 
-* `replace` - (Optional) Replace (`true`) or merge (`false`) the permissions. Default: `true`.
+* `replace` - (Optional) With the default `true`, the provider reads the current entry and writes it back with the configured actions updated. Other bits are preserved. Set to `false` to request server-side merge. Use `replace = true` and `NotSet` to clear an explicit permission.
 
 ## Relevant Links
 
@@ -118,7 +118,13 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 ## Import
 
-The resource does not support import.
+Import an existing entry with `<project UUID>/<build definition ID>/<principal subject descriptor>`. The provider looks up the definition's folder automatically.
+
+```sh
+terraform import azuredevops_build_definition_permissions.example '00000000-0000-0000-0000-000000000001/42/vssgp.EXAMPLE'
+```
+
+Import reads the principal's recognized explicit `Allow` and `Deny` actions and sets `replace` to its default of `true`. Inherited permissions and unknown bits stay outside Terraform management. An entry with no recognized explicit actions cannot be imported. Review the imported actions before applying changes or destroying the resource.
 
 ## PAT Permissions Required
 
