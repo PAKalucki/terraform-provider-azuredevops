@@ -89,9 +89,9 @@ The following arguments are supported:
 
 * `branch` - (Optional) Git branch (defaults to `refs/heads/master`). The branch must already exist, it will not be created if it does not already exist.
 
-* `commit_message` - (Optional) Commit message when adding or updating the managed file.
+* `commit_message` - (Optional) Commit message when adding or updating the managed file. Destroy always uses `Delete <file>`. Any pipeline skip directive in `commit_message` only applies to additions and updates.
 
-* `overwrite_on_create` - (Optional) Enable overwriting existing files (defaults to `false`).
+* `overwrite_on_create` - (Optional) Enable overwriting an existing file on the selected branch (defaults to `false`). Terraform rechecks the file on each retry if the branch changes concurrently.
 
 * `author_name` - (Optional) The name of the author.
 
@@ -107,9 +107,7 @@ The following attributes are exported:
 
 * `id` - The ID of the git repository file in format of `repository ID/file`
 
-* `project_id` - The ID of the Project.
-
-* `commit_message` - Commit message when adding or updating the managed file.
+* `commit_message` - Message of the latest commit that changed this file on the selected branch. The author and committer fields also come from that commit.
 
 * `author_name` - The name of the author.
 

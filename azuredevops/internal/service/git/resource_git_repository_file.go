@@ -129,41 +129,38 @@ func resourceGitRepositoryFileCreate(d *schema.ResourceData, m interface{}) erro
 	branch := d.Get("branch").(string)
 	overwriteOnCreate := d.Get("overwrite_on_create").(bool)
 
-	ref, err := checkRepositoryBranchExists(clients, repoId, branch)
-	if err != nil {
-		return err
-	}
-	if ref == nil {
-		return fmt.Errorf("Creating Git file. Branch not found. Name: %s.", branch)
-	}
-
-	version := shortBranchName(branch)
-	repoItem, err := clients.GitReposClient.GetItem(ctx, git.GetItemArgs{
-		RepositoryId: &repoId,
-		Path:         &file,
-		VersionDescriptor: &git.GitVersionDescriptor{
-			Version:     &version,
-			VersionType: &git.GitVersionTypeValues.Branch,
-		},
-	})
-	if err != nil && !utils.ResponseWasNotFound(err) {
-		return fmt.Errorf("Repository branch not found, repositoryID: %s, branch: %s. Error:  %+v", repoId, branch, err)
-	}
-
-	// Change type should be edit if overwrite is enabled when file exists
-	changeType := git.VersionControlChangeTypeValues.Add
-	if repoItem != nil {
-		if !overwriteOnCreate {
-			return fmt.Errorf("Refusing to overwrite existing file. Configure `overwrite_on_create` to `true` to override.")
-		}
-		changeType = git.VersionControlChangeTypeValues.Edit
-	}
-
-	// Need to retry creating the file as multiple updates could happen at the same time
-	err = retry.RetryContext(ctx, d.Timeout(schema.TimeoutCreate), func() *retry.RetryError {
-		objectID, err := getLastCommitId(clients, repoId, branch)
+	// Resolve the file and the push base at the same commit. A competing push
+	// can change both the branch tip and whether this path already exists.
+	err := retry.RetryContext(ctx, d.Timeout(schema.TimeoutCreate), func() *retry.RetryError {
+		ref, err := checkRepositoryBranchExists(clients, repoId, branch)
 		if err != nil {
 			return retry.NonRetryableError(err)
+		}
+		if ref == nil || ref.ObjectId == nil || *ref.ObjectId == "" {
+			return retry.NonRetryableError(fmt.Errorf("Creating Git file. Branch not found. Name: %s.", branch))
+		}
+
+		objectID := *ref.ObjectId
+		repoItem, err := clients.GitReposClient.GetItem(ctx, git.GetItemArgs{
+			RepositoryId: &repoId,
+			Path:         &file,
+			VersionDescriptor: &git.GitVersionDescriptor{
+				Version:     &objectID,
+				VersionType: &git.GitVersionTypeValues.Commit,
+			},
+		})
+		var changeType git.VersionControlChangeType
+		switch {
+		case utils.ResponseWasNotFound(err):
+			changeType = git.VersionControlChangeTypeValues.Add
+		case err != nil:
+			return retry.NonRetryableError(fmt.Errorf("checking repository file: %w", err))
+		case repoItem == nil:
+			return retry.NonRetryableError(fmt.Errorf("empty repository item response for %q", file))
+		case !overwriteOnCreate:
+			return retry.NonRetryableError(fmt.Errorf("Refusing to overwrite existing file. Configure `overwrite_on_create` to `true` to override."))
+		default:
+			changeType = git.VersionControlChangeTypeValues.Edit
 		}
 		args := gitRepositoryPushArgs(d, objectID, changeType)
 		if (*args.Push.Commits)[0].Comment == nil {
@@ -234,17 +231,14 @@ func resourceGitRepositoryFileRead(d *schema.ResourceData, m interface{}) error 
 		return fmt.Errorf("Query repository item failed, repositoryID: %s, branch: %s, file: %s . Error:  %+v", repoId, branch, file, err)
 	}
 
+	commit, err := getRepositoryFileCommit(clients, repoId, file, repoItem)
+	if err != nil {
+		return fmt.Errorf("reading commit for file %q in repository %s on branch %q: %w", file, repoId, branch, err)
+	}
+
 	d.Set("content", repoItem.Content)
 	d.Set("repository_id", repoId)
 	d.Set("file", file)
-
-	commit, err := clients.GitReposClient.GetCommit(ctx, git.GetCommitArgs{
-		RepositoryId: &repoId,
-		CommitId:     repoItem.CommitId,
-	})
-	if err != nil {
-		return fmt.Errorf("Get repository file commit failed , repositoryID: %s, branch: %s, file: %s . Error:  %+v", repoId, branch, file, err)
-	}
 
 	if commit.Committer != nil {
 		if commit.Committer.Name != nil {
@@ -261,7 +255,7 @@ func resourceGitRepositoryFileRead(d *schema.ResourceData, m interface{}) error 
 			d.Set("author_name", *commit.Author.Name)
 		}
 
-		if commit.Committer.Email != nil {
+		if commit.Author.Email != nil {
 			d.Set("author_email", *commit.Author.Email)
 		}
 	}
@@ -404,7 +398,50 @@ func checkRepositoryFileExists(c *client.AggregatedClient, repoId, file, branch 
 	return nil
 }
 
-// getLastCommitId returns the last commit id in the given branhc and repository.
+// GitItem.CommitId is the snapshot at which the item was fetched. Query that
+// exact history for the most recent change to this path, even if the ref moves.
+func getRepositoryFileCommit(c *client.AggregatedClient, repoID, file string, item *git.GitItem) (*git.GitCommitRef, error) {
+	if item == nil || item.CommitId == nil || *item.CommitId == "" {
+		return nil, fmt.Errorf("missing repository item commit ID")
+	}
+	history, err := c.GitReposClient.GetCommits(c.Ctx, git.GetCommitsArgs{
+		RepositoryId: &repoID,
+		Top:          converter.Int(1),
+		SearchCriteria: &git.GitQueryCommitsCriteria{
+			ItemPath: converter.String("/" + strings.TrimLeft(file, "/")),
+			ItemVersion: &git.GitVersionDescriptor{
+				Version:     item.CommitId,
+				VersionType: &git.GitVersionTypeValues.Commit,
+			},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if history == nil || len(*history) == 0 {
+		return nil, fmt.Errorf("no commit for path %q at %s", file, *item.CommitId)
+	}
+	commit := (*history)[0]
+	if commit.CommitId == nil || *commit.CommitId == "" {
+		return nil, fmt.Errorf("missing commit ID in file history")
+	}
+	if converter.ToBool(commit.CommentTruncated, false) {
+		full, err := c.GitReposClient.GetCommit(c.Ctx, git.GetCommitArgs{
+			RepositoryId: &repoID,
+			CommitId:     commit.CommitId,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if full == nil || full.Comment == nil {
+			return nil, fmt.Errorf("missing full message for commit %s", *commit.CommitId)
+		}
+		commit.Comment = full.Comment
+	}
+	return &commit, nil
+}
+
+// getLastCommitId returns the last commit ID in the given branch and repository.
 func getLastCommitId(c *client.AggregatedClient, repoId, branch string) (string, error) {
 	ctx := context.Background()
 	commits, err := c.GitReposClient.GetCommits(ctx, git.GetCommitsArgs{

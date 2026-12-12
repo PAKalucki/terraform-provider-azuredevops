@@ -39,8 +39,20 @@ var gitItem = git.GitItem{
 	Content:  converter.String("hello-world"),
 }
 
-var gitCommit = git.GitCommit{
-	CommitId:         converter.String("ca82a6dff817ec66f44342007202690a93763949"),
+var gitFileHistory = git.GetCommitsArgs{
+	RepositoryId: converter.String(gitFileRepo.Id.String()),
+	Top:          converter.Int(1),
+	SearchCriteria: &git.GitQueryCommitsCriteria{
+		ItemPath: converter.String("/MyFile.txt"),
+		ItemVersion: &git.GitVersionDescriptor{
+			Version:     gitItem.CommitId,
+			VersionType: &git.GitVersionTypeValues.Commit,
+		},
+	},
+}
+
+var gitCommit = git.GitCommitRef{
+	CommitId:         converter.String("last-file-change"),
 	Comment:          converter.String("Commit message"),
 	CommentTruncated: converter.Bool(false),
 }
@@ -58,11 +70,8 @@ func TestGitRepositoryFileDataSource_ReadBranch(t *testing.T) {
 
 	repoClient.
 		EXPECT().
-		GetCommit(clients.Ctx, git.GetCommitArgs{
-			RepositoryId: converter.String(gitFileRepo.Id.String()),
-			CommitId:     gitItem.CommitId,
-		}).
-		Return(&gitCommit, nil).
+		GetCommits(clients.Ctx, gitFileHistory).
+		Return(&[]git.GitCommitRef{gitCommit}, nil).
 		After(
 			repoClient.
 				EXPECT().
@@ -102,11 +111,8 @@ func TestGitRepositoryFileDataSource_ReadTag(t *testing.T) {
 
 	repoClient.
 		EXPECT().
-		GetCommit(clients.Ctx, git.GetCommitArgs{
-			RepositoryId: converter.String(gitFileRepo.Id.String()),
-			CommitId:     gitItem.CommitId,
-		}).
-		Return(&gitCommit, nil).
+		GetCommits(clients.Ctx, gitFileHistory).
+		Return(&[]git.GitCommitRef{gitCommit}, nil).
 		After(
 			repoClient.
 				EXPECT().
@@ -146,10 +152,7 @@ func TestGitRepositoryFileDataSource_ReadCommitFail(t *testing.T) {
 
 	repoClient.
 		EXPECT().
-		GetCommit(clients.Ctx, git.GetCommitArgs{
-			RepositoryId: converter.String(gitFileRepo.Id.String()),
-			CommitId:     gitItem.CommitId,
-		}).
+		GetCommits(clients.Ctx, gitFileHistory).
 		Return(nil, fmt.Errorf("Failed to read commit")).
 		After(
 			repoClient.
@@ -172,7 +175,7 @@ func TestGitRepositoryFileDataSource_ReadCommitFail(t *testing.T) {
 
 	err := dataSourceGitRepositoryFileRead(resourceData, clients)
 	require.NotNil(t, err)
-	require.Equal(t, fmt.Sprintf("Get commit failed, repositoryID: %s, commitID: %s. Error:  Failed to read commit", gitFileRepo.Id.String(), *gitItem.CommitId), err.Error())
+	require.ErrorContains(t, err, "Failed to read commit")
 }
 
 func TestGitRepositoryFileDataSource_ReadItemFail(t *testing.T) {

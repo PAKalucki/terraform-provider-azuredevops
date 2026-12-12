@@ -94,16 +94,13 @@ func dataSourceGitRepositoryFileRead(d *schema.ResourceData, m interface{}) erro
 		}
 		return fmt.Errorf("Get item failed, repositoryID: %s, %s: %s, file: %s. Error: %+v", repoId, string(*vDescriptor.VersionType), *vDescriptor.Version, file, err)
 	}
+	commit, err := getRepositoryFileCommit(clients, repoId, file, repoItem)
+	if err != nil {
+		return fmt.Errorf("reading commit for file %q in repository %s: %w", file, repoId, err)
+	}
 	err = d.Set("content", repoItem.Content)
 	if err != nil {
 		return err
-	}
-	commit, err := clients.GitReposClient.GetCommit(ctx, git.GetCommitArgs{
-		RepositoryId: &repoId,
-		CommitId:     repoItem.CommitId,
-	})
-	if err != nil {
-		return fmt.Errorf("Get commit failed, repositoryID: %s, commitID: %s. Error:  %+v", repoId, *repoItem.CommitId, err)
 	}
 
 	err = d.Set("last_commit_message", commit.Comment)
