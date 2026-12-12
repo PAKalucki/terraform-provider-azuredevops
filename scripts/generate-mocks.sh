@@ -65,6 +65,7 @@ function generate_mock_clients() {
 
 function generate_mocks() {
     generate_mock_clients
+    generate_single_mock_client "$(go list ./azuredevops/utils/sdk/securityroles)" "Client"
     info "Mocks generated successfully"
 }
 

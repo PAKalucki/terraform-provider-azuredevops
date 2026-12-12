@@ -69,7 +69,7 @@ func resourceSecurityRoleAssignmentCreateOrUpdate(d *schema.ResourceData, m inte
 		return fmt.Errorf("parsing identity_id: %+v", err)
 	}
 
-	err = clients.SecurityRolesClient.SetSecurityRoleAssignment(clients.Ctx, &securityroles.SetSecurityRoleAssignmentArgs{
+	confirmed, err := clients.SecurityRolesClient.SetSecurityRoleAssignment(clients.Ctx, &securityroles.SetSecurityRoleAssignmentArgs{
 		Scope:      &scope,
 		ResourceId: &resourceId,
 		IdentityId: &identityId,
@@ -79,22 +79,29 @@ func resourceSecurityRoleAssignmentCreateOrUpdate(d *schema.ResourceData, m inte
 		return err
 	}
 
-	stateConf := &retry.StateChangeConf{
-		ContinuousTargetOccurence: 2,
-		Delay:                     5 * time.Second,
-		MinTimeout:                10 * time.Second,
-		Timeout:                   d.Timeout(schema.TimeoutCreate),
-		Pending:                   []string{"syncing"},
-		Target:                    []string{"succeed", "failed"},
-		Refresh:                   getSecurityRoleAssignment(*clients, scope, roleName, resourceId, identityId),
+	// PUT can confirm the assignment long before the list includes a newly
+	// entitled principal. Only trust a response matching the requested identity,
+	// role and scope, and avoid a second stale read after confirmation.
+	if !assignmentMatches(confirmed, scope, roleName, identityId) {
+		timeout := d.Timeout(schema.TimeoutCreate)
+		if d.Id() != "" {
+			timeout = d.Timeout(schema.TimeoutUpdate)
+		}
+		stateConf := &retry.StateChangeConf{
+			ContinuousTargetOccurence: 2,
+			Delay:                     5 * time.Second,
+			MinTimeout:                10 * time.Second,
+			Timeout:                   timeout,
+			Pending:                   []string{"syncing"},
+			Target:                    []string{"succeed"},
+			Refresh:                   getSecurityRoleAssignment(*clients, scope, roleName, resourceId, identityId),
+		}
+		if _, err := stateConf.WaitForStateContext(clients.Ctx); err != nil {
+			return err
+		}
 	}
-	_, err = stateConf.WaitForStateContext(clients.Ctx)
-	if err != nil {
-		return err
-	}
-
 	d.SetId(fmt.Sprintf("%s/%s/%s", scope, resourceId, identityId.String()))
-	return resourceSecurityRoleAssignmentRead(d, m)
+	return nil
 }
 
 func resourceSecurityRoleAssignmentRead(d *schema.ResourceData, m interface{}) error {
@@ -119,18 +126,18 @@ func resourceSecurityRoleAssignmentRead(d *schema.ResourceData, m interface{}) e
 		return fmt.Errorf("reading security role assignment: %+v", err)
 	}
 
-	if assignment != nil && (assignment.Identity == nil && assignment.Role == nil) {
+	if assignment == nil || (assignment.Identity == nil && assignment.Role == nil) {
 		d.SetId("")
 		return nil
 	}
 
-	if assignment.Role != nil {
-		d.Set("scope", *assignment.Role.Scope)
-		d.Set("role_name", *assignment.Role.Name)
+	if assignment.Role == nil || assignment.Role.Scope == nil || assignment.Role.Name == nil ||
+		assignment.Identity == nil || assignment.Identity.ID == nil {
+		return fmt.Errorf("incomplete security role assignment response")
 	}
-	if assignment.Identity != nil {
-		d.Set("identity_id", *assignment.Identity.ID)
-	}
+	d.Set("scope", *assignment.Role.Scope)
+	d.Set("role_name", *assignment.Role.Name)
+	d.Set("identity_id", *assignment.Identity.ID)
 	d.Set("resource_id", resourceId)
 
 	return nil
@@ -158,6 +165,13 @@ func resourceSecurityRoleAssignmentDelete(d *schema.ResourceData, m interface{})
 	return nil
 }
 
+func assignmentMatches(assignment *securityroles.SecurityRoleAssignment, scope, roleName string, id uuid.UUID) bool {
+	return assignment != nil && assignment.Identity != nil && assignment.Identity.ID != nil &&
+		strings.EqualFold(*assignment.Identity.ID, id.String()) &&
+		assignment.Role != nil && assignment.Role.Name != nil && assignment.Role.Scope != nil &&
+		strings.EqualFold(*assignment.Role.Name, roleName) && strings.EqualFold(*assignment.Role.Scope, scope)
+}
+
 func getSecurityRoleAssignment(clients client.AggregatedClient, scope, roleName, resourceId string, identityId uuid.UUID) retry.StateRefreshFunc {
 	return func() (interface{}, string, error) {
 		assigns, err := clients.SecurityRolesClient.GetSecurityRoleAssignment(clients.Ctx, &securityroles.GetSecurityRoleAssignmentArgs{
@@ -169,23 +183,12 @@ func getSecurityRoleAssignment(clients client.AggregatedClient, scope, roleName,
 			if utils.ResponseWasNotFound(err) {
 				return "", "syncing", nil
 			}
-			return "", "failed", nil
+			return nil, "failed", err
 		}
-
-		if assigns != nil && (assigns.Identity == nil && assigns.Role == nil) {
+		if !assignmentMatches(assigns, scope, roleName, identityId) {
 			return "", "syncing", nil
 		}
-
-		if assigns != nil && assigns.Identity != nil && assigns.Identity.ID != nil &&
-			!strings.EqualFold(*assigns.Identity.ID, identityId.String()) {
-			return "", "syncing", nil
-		}
-
-		if assigns.Role != nil && assigns.Role.Name != nil &&
-			!strings.EqualFold(*assigns.Role.Name, roleName) && !strings.EqualFold(*assigns.Role.Scope, scope) {
-			return "", "syncing", nil
-		}
-		return "", "succeed", nil
+		return assigns, "succeed", nil
 	}
 }
 

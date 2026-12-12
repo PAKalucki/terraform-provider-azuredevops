@@ -52,7 +52,7 @@ func TestSecurityRoleAssignment_Create_DoesNotSwallowError(t *testing.T) {
 	securityrolesClient.
 		EXPECT().
 		SetSecurityRoleAssignment(clients.Ctx, &expectedArgs).
-		Return(fmt.Errorf("invalid UUID length")).
+		Return(nil, fmt.Errorf("invalid UUID length")).
 		Times(1)
 
 	err := r.Create(resourceData, clients)

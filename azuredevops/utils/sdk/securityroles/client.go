@@ -2,8 +2,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 // --------------------------------------------------------------------------------------------
-// Generated file, DO NOT EDIT
-// Changes may cause incorrect behavior and will be lost if the code is regenerated.
+// Adapted for this fork to retain the role assignment returned by the API.
 // --------------------------------------------------------------------------------------------
 
 package securityroles
@@ -16,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
@@ -26,7 +26,7 @@ type Client interface {
 	ListSecurityRoleDefinitions(ctx context.Context, args *ListSecurityRoleDefinitionsArgs) (*[]SecurityRoleDefinition, error)
 	ListSecurityRoleAssignments(ctx context.Context, args *ListSecurityRoleAssignmentsArgs) (*[]SecurityRoleAssignment, error)
 	GetSecurityRoleAssignment(ctx context.Context, args *GetSecurityRoleAssignmentArgs) (*SecurityRoleAssignment, error)
-	SetSecurityRoleAssignment(ctx context.Context, args *SetSecurityRoleAssignmentArgs) error
+	SetSecurityRoleAssignment(ctx context.Context, args *SetSecurityRoleAssignmentArgs) (*SecurityRoleAssignment, error)
 }
 
 type ClientImpl struct {
@@ -127,7 +127,7 @@ func (client *ClientImpl) GetSecurityRoleAssignment(ctx context.Context, args *G
 
 	var responseValue SecurityRoleAssignment
 	for _, assignment := range *assignments {
-		if *assignment.Identity.ID == args.IdentityId.String() {
+		if assignment.Identity != nil && assignment.Identity.ID != nil && strings.EqualFold(*assignment.Identity.ID, args.IdentityId.String()) {
 			responseValue = assignment
 		}
 	}
@@ -143,51 +143,52 @@ type SetSecurityRoleAssignmentArgs struct {
 	RoleName   *string
 }
 
-func (client *ClientImpl) SetSecurityRoleAssignment(ctx context.Context, args *SetSecurityRoleAssignmentArgs) error {
-	if args == nil {
-		return &azuredevops.ArgumentNilError{ArgumentName: "args.ScopeId"}
+func (client *ClientImpl) SetSecurityRoleAssignment(ctx context.Context, args *SetSecurityRoleAssignmentArgs) (*SecurityRoleAssignment, error) {
+	if args == nil || args.Scope == nil || args.ResourceId == nil || args.IdentityId == nil || args.RoleName == nil {
+		return nil, &azuredevops.ArgumentNilError{ArgumentName: "role assignment"}
 	}
-	routeValues := make(map[string]string)
-	resId := args.ResourceId
-
-	routeValues["scopeId"] = *args.Scope
-	routeValues["resource"] = "roleassignments"
-	routeValues["resourceId"] = *resId
-
-	bodyParams := []SetRoleAssignmentPayload{}
-	bodyParams = append(bodyParams, SetRoleAssignmentPayload{
-		UserID:   args.IdentityId,
-		RoleName: args.RoleName,
-	})
-
-	body, marshalErr := json.Marshal(bodyParams)
-	if marshalErr != nil {
-		return marshalErr
+	routeValues := map[string]string{
+		"scopeId":    *args.Scope,
+		"resource":   "roleassignments",
+		"resourceId": *args.ResourceId,
 	}
-
-	locationId, err := uuid.Parse("9461c234-c84c-4ed2-b918-2f0f92ad0a35")
+	body, err := json.Marshal([]SetRoleAssignmentPayload{{UserID: args.IdentityId, RoleName: args.RoleName}})
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	resp, err := client.Client.Send(ctx, http.MethodPut, locationId, "7.1-preview.1", routeValues, nil, bytes.NewReader(body), "application/json", "", nil)
+	locationId := uuid.MustParse("9461c234-c84c-4ed2-b918-2f0f92ad0a35")
+	resp, err := client.Client.Send(ctx, http.MethodPut, locationId, "7.1-preview.1", routeValues, nil, bytes.NewReader(body), "application/json", "application/json", nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if resp == nil || resp.Body == nil {
+		return nil, nil
+	}
+	defer resp.Body.Close()
+	return readAssignmentResponse(resp.Body, *args.IdentityId)
+}
 
-	if resp != nil && resp.Body != nil {
-		bodyBytes, readErr := io.ReadAll(resp.Body)
-		if readErr == nil {
-			var result struct {
-				Count int `json:"count"`
-			}
-			if json.Unmarshal(bodyBytes, &result) == nil && result.Count == 0 {
-				return fmt.Errorf("the identity was not recognized by Azure DevOps. Ensure you are using the internal identity ID (storage key).")
-			}
+func readAssignmentResponse(body io.Reader, id uuid.UUID) (*SecurityRoleAssignment, error) {
+	var result struct {
+		Count *int                     `json:"count"`
+		Value []SecurityRoleAssignment `json:"value"`
+	}
+	if err := json.NewDecoder(body).Decode(&result); err != nil {
+		if err == io.EOF {
+			return nil, nil // Older servers can return no body. Poll the list.
+		}
+		return nil, fmt.Errorf("decoding role assignment: %w", err)
+	}
+	if result.Count != nil && *result.Count == 0 {
+		return nil, fmt.Errorf("the identity was not recognized by Azure DevOps. Ensure you are using the internal identity ID (storage key).")
+	}
+	for i := range result.Value {
+		assignment := &result.Value[i]
+		if assignment.Identity != nil && assignment.Identity.ID != nil && strings.EqualFold(*assignment.Identity.ID, id.String()) {
+			return assignment, nil
 		}
 	}
-
-	return nil
+	return nil, nil
 }
 
 // Arguments for the SetSecurityRoleAssignment function
