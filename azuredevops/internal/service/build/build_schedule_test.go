@@ -1,12 +1,18 @@
 package build
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azdosdkmocks"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 func scheduledBuildData(t *testing.T, days []interface{}, zone string, hour, minute int) *schema.ResourceData {
@@ -87,4 +93,73 @@ func TestBuildScheduleRead(t *testing.T) {
 
 func TestBuildScheduleRepeatedDay(t *testing.T) {
 	require.Equal(t, 4, DateToDays([]interface{}{"Wed", "Wed"}))
+}
+
+func TestBuildScheduleRegistration(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		scheduled   bool
+		revision    *int
+		updateError error
+		wantError   string
+	}{
+		{"ordinary creation", false, nil, nil, ""},
+		{"register schedule", true, converter.Int(3), nil, ""},
+		{"no revision", true, nil, nil, "missing revision"},
+		{"stale revision", true, converter.Int(3), errors.New("definition changed"), "definition changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := scheduledBuildData(t, []interface{}{"Wed"}, "(UTC) Coordinated Universal Time", 8, 11)
+			if !tc.scheduled {
+				require.NoError(t, d.Set("schedules", nil))
+			}
+			api := azdosdkmocks.NewMockBuildClient(gomock.NewController(t))
+			clients := &client.AggregatedClient{Ctx: t.Context(), BuildClient: api}
+			wanted, project, err := expandBuildDefinition(d, clients)
+			require.NoError(t, err)
+			id := 42
+			api.EXPECT().CreateDefinition(clients.Ctx, gomock.Any()).DoAndReturn(func(_ context.Context, args build.CreateDefinitionArgs) (*build.BuildDefinition, error) {
+				require.Equal(t, project, *args.Project)
+				if tc.scheduled {
+					require.Equal(t, build.DefinitionQueueStatusValues.Disabled, *args.Definition.QueueStatus)
+					require.Empty(t, args.Definition.Triggers)
+				} else {
+					require.Equal(t, wanted, args.Definition)
+				}
+				return &build.BuildDefinition{Id: &id, Revision: tc.revision}, nil
+			})
+			if tc.scheduled && tc.revision != nil {
+				api.EXPECT().UpdateDefinition(clients.Ctx, gomock.Any()).DoAndReturn(func(_ context.Context, args build.UpdateDefinitionArgs) (*build.BuildDefinition, error) {
+					require.Equal(t, "42", d.Id())
+					require.Equal(t, project, *args.Project)
+					require.Equal(t, id, *args.DefinitionId)
+					wanted.Id, wanted.Revision = &id, tc.revision
+					require.Equal(t, wanted, args.Definition)
+					return nil, tc.updateError
+				})
+			}
+			if tc.wantError == "" {
+				// Return the server's normalized schedule, including its assigned job ID.
+				api.EXPECT().GetDefinition(clients.Ctx, build.GetDefinitionArgs{Project: &project, DefinitionId: &id}).DoAndReturn(func(context.Context, build.GetDefinitionArgs) (*build.BuildDefinition, error) {
+					wanted.Id, wanted.Revision = &id, converter.Int(4)
+					if tc.scheduled {
+						schedule := (*wanted.Triggers)[0].(map[string]any)["schedules"].([]any)[0].(map[string]any)
+						schedule["daysToBuild"], schedule["scheduleJobId"] = "wednesday", "job"
+					}
+					return wanted, nil
+				})
+			}
+			diags := resourceBuildDefinitionCreate(t.Context(), d, clients)
+			require.Equal(t, "42", d.Id())
+			if tc.wantError != "" {
+				require.True(t, diags.HasError())
+				require.Contains(t, diags[0].Summary, tc.wantError)
+			} else {
+				require.Empty(t, diags)
+				if tc.scheduled {
+					require.Equal(t, "job", d.Get("schedules.0.schedule_job_id"))
+				}
+			}
+		})
+	}
 }

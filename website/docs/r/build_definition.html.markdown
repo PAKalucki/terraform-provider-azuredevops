@@ -389,7 +389,7 @@ The following arguments are supported:
 
 `features` block supports the following:
 
-  * `skip_first_run` (Optional) Trigger the pipeline to run after the creation. Defaults to `true`.
+  * `skip_first_run` (Optional) Skip the manual run after creation. Defaults to `true`. This setting has no effect on scheduled runs.
   
   ~> **Note** The first run(`skip_first_run = false`) will only be triggered on create. If the first run fails, the build definition will still be marked as successfully created. A warning message indicating the inability to run pipeline will be displayed.
 
@@ -498,6 +498,8 @@ Azure DevOps masks secret values on read. When importing a definition, omit `sec
 `schedules` block supports the following:
 
 -> **Note:** Schedules configured here take precedence over schedules in the pipeline YAML. Remove all `schedules` blocks to use YAML schedules. Setting `ci_trigger.use_yaml` to `false` without an override leaves the schedule independent of CI.
+
+The provider creates a scheduled definition with its queue disabled, then registers the triggers and sets the configured queue status in the next revision. The caller needs permission to create and edit the definition. If an existing definition shows a schedule but has never run on it, change the start time to a future time and apply the change to register the timer.
 
 * `days_to_build`: (Required) When to build. Possible values are: `Mon`, `Tue`, `Wed`, `Thu`, `Fri`, `Sat`, `Sun`.
 

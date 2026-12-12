@@ -564,12 +564,40 @@ func resourceBuildDefinitionCreate(ctx context.Context, d *schema.ResourceData, 
 		return diag.Errorf(" Creating Build Definition: %+v", err)
 	}
 
+	// Azure DevOps can return a schedule job ID on creation without ever
+	// starting the timer. Register schedules on the first revision instead.
+	// Keep the initial definition disabled until its triggers are in place.
+	initial := *buildDefinition
+	scheduled := d.Get("schedules.#").(int) > 0
+	if scheduled {
+		initial.QueueStatus = &build.DefinitionQueueStatusValues.Disabled
+		initial.Triggers = nil
+	}
 	createdBuildDefinition, err := clients.BuildClient.CreateDefinition(clients.Ctx, build.CreateDefinitionArgs{
-		Definition: buildDefinition,
+		Definition: &initial,
 		Project:    &projectID,
 	})
 	if err != nil {
 		return diag.Errorf(" Creating Build Definition: %+v", err)
+	}
+	if createdBuildDefinition == nil || createdBuildDefinition.Id == nil {
+		return diag.Errorf("creating build definition: missing definition ID")
+	}
+	d.SetId(strconv.Itoa(*createdBuildDefinition.Id))
+	if scheduled {
+		if createdBuildDefinition.Revision == nil {
+			return diag.Errorf("registering schedules for build definition %s: missing revision", d.Id())
+		}
+		buildDefinition.Id = createdBuildDefinition.Id
+		buildDefinition.Revision = createdBuildDefinition.Revision
+		_, err = clients.BuildClient.UpdateDefinition(clients.Ctx, build.UpdateDefinitionArgs{
+			Definition:   buildDefinition,
+			DefinitionId: buildDefinition.Id,
+			Project:      &projectID,
+		})
+		if err != nil {
+			return diag.Errorf("registering schedules for build definition %s: %s", d.Id(), err)
+		}
 	}
 
 	var diags diag.Diagnostics = nil
@@ -606,8 +634,6 @@ func resourceBuildDefinitionCreate(ctx context.Context, d *schema.ResourceData, 
 			}
 		}
 	}
-
-	d.SetId(strconv.Itoa(*createdBuildDefinition.Id))
 
 	readDiag := resourceBuildDefinitionRead(ctx, d, m)
 	if readDiag != nil {
