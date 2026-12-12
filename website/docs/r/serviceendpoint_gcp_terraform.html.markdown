@@ -12,6 +12,15 @@ Manages a GCP for Terraform service endpoint for Terraform within Azure DevOps. 
 ## Example Usage
 
 ```hcl
+variable "service_account_key_json" {
+  type      = string
+  sensitive = true
+}
+
+locals {
+  service_account = jsondecode(var.service_account_key_json)
+}
+
 resource "azuredevops_project" "example" {
   name               = "Example Project"
   visibility         = "private"
@@ -22,11 +31,11 @@ resource "azuredevops_project" "example" {
 
 resource "azuredevops_serviceendpoint_gcp_terraform" "example" {
   project_id            = azuredevops_project.example.id
-  token_uri             = "https://oauth2.example.com/token"
-  client_email          = "gcp-sa-example@example.iam.gserviceaccount.com"
-  private_key           = "0000000000000000000000000000000000000"
+  token_uri             = local.service_account.token_uri
+  client_email          = local.service_account.client_email
+  private_key           = local.service_account.private_key
   service_endpoint_name = "Example GCP Terraform extension"
-  gcp_project_id        = "Example GCP Project"
+  gcp_project_id        = local.service_account.project_id
   description           = "Managed by Terraform"
 }
 ```
@@ -39,7 +48,7 @@ The following arguments are supported:
 
 * `service_endpoint_name` - (Required) The Service Endpoint name.
 
-* `private_key` - (Required) The Private Key for connecting to the endpoint.
+* `private_key` - (Required) The PEM string in the service account JSON file's `private_key` field. Pass only this field. The provider escapes line breaks for the [Terraform task's JSON credential file](https://github.com/microsoft/azure-pipelines-terraform/blob/main/Tasks/TerraformTask/TerraformTaskV5/src/gcp-terraform-command-handler.ts).
 
 * `token_uri` - (Required) The token uri field in the JSON key file for creating the JSON Web Token.
 

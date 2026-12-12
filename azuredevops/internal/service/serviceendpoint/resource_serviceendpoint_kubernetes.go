@@ -254,6 +254,9 @@ func expandServiceEndpointKubernetes(d *schema.ResourceData) (*serviceendpoint.S
 	switch writeonly.Get(d, "authorization_type").(string) {
 	case "AzureSubscription":
 		configurationRaw := writeonly.Get(d, "azure_subscription").(*schema.Set).List()
+		if len(configurationRaw) != 1 || configurationRaw[0] == nil {
+			return nil, fmt.Errorf("azure_subscription is required for AzureSubscription authorization")
+		}
 		configuration := configurationRaw[0].(map[string]interface{})
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
@@ -274,6 +277,9 @@ func expandServiceEndpointKubernetes(d *schema.ResourceData) (*serviceendpoint.S
 		}
 	case "Kubeconfig":
 		configurationRaw := writeonly.Get(d, "kubeconfig").([]interface{})
+		if len(configurationRaw) != 1 || configurationRaw[0] == nil {
+			return nil, fmt.Errorf("kubeconfig is required for Kubeconfig authorization")
+		}
 		configuration := configurationRaw[0].(map[string]interface{})
 
 		clusterContextInput := configuration["cluster_context"].(string)
@@ -287,10 +293,12 @@ func expandServiceEndpointKubernetes(d *schema.ResourceData) (*serviceendpoint.S
 			}
 			if v, ok := kubeConfigYAMLUnmarshalled["contexts"]; ok {
 				if rawConfig, ok := v.([]interface{}); ok && len(rawConfig) > 0 {
-					clusterContextInputList := rawConfig[0].(map[string]interface{})
-					if name, exist := clusterContextInputList["name"]; exist {
-						clusterContextInput = name.(string)
+					first, _ := rawConfig[0].(map[string]interface{})
+					name, ok := first["name"].(string)
+					if !ok || name == "" {
+						return nil, fmt.Errorf("kube_config requires a name for the first context")
 					}
+					clusterContextInput = name
 				}
 			}
 		}
@@ -309,6 +317,9 @@ func expandServiceEndpointKubernetes(d *schema.ResourceData) (*serviceendpoint.S
 		}
 	case "ServiceAccount":
 		configurationRaw := writeonly.Get(d, "service_account").([]interface{})
+		if len(configurationRaw) != 1 || configurationRaw[0] == nil {
+			return nil, fmt.Errorf("service_account is required for ServiceAccount authorization")
+		}
 		configuration := configurationRaw[0].(map[string]interface{})
 
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{

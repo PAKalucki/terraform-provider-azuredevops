@@ -109,6 +109,8 @@ An `azure_subscription` block supports the following:
 
 The configuration for `authorization_type=AzureSubscription`.
 
+Azure DevOps needs access to AKS during setup. Kubernetes 1.24 and later no longer create long-lived service account token secrets by default. If Azure DevOps cannot find a service account secret, use an [Azure Resource Manager connection for supported pipeline tasks](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/kubernetes-v1?view=azure-pipelines) to obtain tokens at runtime.
+
 * `azure_environment` - (Optional) Azure environment refers to whether the public cloud offering or domestic (government) clouds are being used. Currently, only the public cloud is supported. The value must be AzureCloud. This is also the default-value.
 
 * `cluster_name` - (Required) The name of the Kubernetes cluster.

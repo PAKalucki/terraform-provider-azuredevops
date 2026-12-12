@@ -1,8 +1,10 @@
 package serviceendpoint
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
@@ -37,7 +39,14 @@ func ResourceServiceEndpointGcp() *schema.Resource {
 			Required:    true,
 			Sensitive:   true,
 			DefaultFunc: schema.EnvDefaultFunc("AZDO_GCP_SERVICE_CONNECTION_PRIVATE_KEY", nil),
-			Description: "Private Key for connecting to the endpoint.",
+			Description: "The private_key field of a Google service account JSON key.",
+			ValidateFunc: func(v interface{}, key string) ([]string, []error) {
+				value := gcpTaskPrivateKey(v.(string))
+				if strings.TrimSpace(v.(string)) == "" || !json.Valid([]byte(`"`+value+`"`)) {
+					return nil, []error{fmt.Errorf("%s must contain just the private_key field from the service account key", key)}
+				}
+				return nil, nil
+			},
 		},
 
 		"token_uri": {
@@ -123,6 +132,12 @@ func resourceServiceEndpointGcpTerraformDelete(d *schema.ResourceData, m interfa
 	return deleteServiceEndpoint(clients, serviceEndpoint, d.Timeout(schema.TimeoutDelete))
 }
 
+// TerraformTask v4 and v5 interpolate PrivateKey directly into a JSON string.
+// Escape real PEM line endings once, preserving already escaped input.
+func gcpTaskPrivateKey(key string) string {
+	return strings.NewReplacer("\r\n", `\n`, "\r", `\n`, "\n", `\n`).Replace(key)
+}
+
 // Convert internal Terraform data structure to an AzDO data structure
 func expandServiceEndpointGcp(d *schema.ResourceData) *serviceendpoint.ServiceEndpoint {
 	serviceEndpoint := doBaseExpansion(d)
@@ -131,7 +146,7 @@ func expandServiceEndpointGcp(d *schema.ResourceData) *serviceendpoint.ServiceEn
 			"Issuer":     writeonly.Get(d, "client_email").(string),
 			"Audience":   writeonly.Get(d, "token_uri").(string),
 			"Scope":      writeonly.Get(d, "scope").(string),
-			"PrivateKey": writeonly.Get(d, "private_key").(string),
+			"PrivateKey": gcpTaskPrivateKey(writeonly.Get(d, "private_key").(string)),
 		},
 		Scheme: converter.String("JWT"),
 	}
