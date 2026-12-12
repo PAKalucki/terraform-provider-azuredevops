@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/acceptancetests/testutils"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/acceptancetests/testutils"
 )
 
 // isAzureDevOpsServices checks if the tests are running against Azure DevOps Services (dev.azure.com)

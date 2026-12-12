@@ -1,4 +1,4 @@
-module github.com/microsoft/terraform-provider-azuredevops
+module github.com/PAKalucki/terraform-provider-azuredevops
 
 go 1.25.0
 

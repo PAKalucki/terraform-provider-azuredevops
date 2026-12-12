@@ -51,7 +51,7 @@ For the different OIDC token flows, different configurations are needed:
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=1"
     }
   }
@@ -77,7 +77,7 @@ resource "azuredevops_project" "project" {
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=1"
     }
   }
@@ -115,7 +115,7 @@ For more information about OIDC in GitHub Actions, see [official documentation](
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=1"
     }
   }
@@ -161,7 +161,7 @@ As a result, the only configuration needed is as follows:
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=1"
     }
   }

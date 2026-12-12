@@ -6,13 +6,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointOctopusDeploy() *schema.Resource {
@@ -113,16 +115,16 @@ func expandServiceEndpointOctopusDeploy(d *schema.ResourceData) *serviceendpoint
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"apitoken": d.Get("api_key").(string),
+			"apitoken": writeonly.Get(d, "api_key").(string),
 		},
 		Scheme: converter.String("Token"),
 	}
 
 	serviceEndpoint.Data = &map[string]string{
-		"ignoreSslErrors": strconv.FormatBool(d.Get("ignore_ssl_error").(bool)),
+		"ignoreSslErrors": strconv.FormatBool(writeonly.Get(d, "ignore_ssl_error").(bool)),
 	}
 	serviceEndpoint.Type = converter.String("OctopusEndpoint")
-	serviceEndpoint.Url = converter.String(d.Get("url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "url").(string))
 	return serviceEndpoint
 }
 

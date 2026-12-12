@@ -8,6 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -16,10 +22,6 @@ import (
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/taskagent"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 const (
@@ -81,10 +83,12 @@ func ResourceVariableGroup() *schema.Resource {
 				Optional: true,
 				Default:  false,
 			},
+			"variable_wo": writeonly.VariableSchema(),
 			"variable": {
-				Type:     schema.TypeSet,
-				Required: true,
-				MinItems: 1,
+				Type:         schema.TypeSet,
+				Optional:     true,
+				AtLeastOneOf: []string{"variable", "variable_wo"},
+				MinItems:     1,
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
 						"name": {
@@ -360,19 +364,21 @@ func expandVariableGroupParameters(clients *client.AggregatedClient, d *schema.R
 
 	// needed to detect if the secret_value attribute is set in the config
 	// see https://github.com/hashicorp/terraform-plugin-sdk/issues/741
-	for it := d.GetRawConfig().AsValueMap()["variable"].ElementIterator(); it.Next(); {
-		_, ctyVariable := it.Element()
-		ctyVariableAsMap := ctyVariable.AsValueMap()
-		name := ctyVariableAsMap["name"].AsString()
-		valueSet := !ctyVariableAsMap["value"].IsNull()
-		secretValueSet := !ctyVariableAsMap["secret_value"].IsNull()
-		isSecret := !ctyVariableAsMap["is_secret"].IsNull()
+	rawVariables := d.GetRawConfig().AsValueMap()["variable"]
+	if !rawVariables.IsNull() {
+		for it := rawVariables.ElementIterator(); it.Next(); {
+			_, ctyVariable := it.Element()
+			ctyVariableAsMap := ctyVariable.AsValueMap()
+			name := ctyVariableAsMap["name"].AsString()
+			valueSet := !ctyVariableAsMap["value"].IsNull()
+			secretValueSet := !ctyVariableAsMap["secret_value"].IsNull()
+			isSecret := !ctyVariableAsMap["is_secret"].IsNull()
 
-		if valueSet && (secretValueSet || isSecret) || secretValueSet != isSecret {
-			return nil, nil, fmt.Errorf("`%s` variable can have either only `value` attribute or both `is_secret` and `secret_value` attributes", name)
+			if valueSet && (secretValueSet || isSecret) || secretValueSet != isSecret {
+				return nil, nil, fmt.Errorf("`%s` variable can have either only `value` attribute or both `is_secret` and `secret_value` attributes", name)
+			}
 		}
 	}
-
 	variableMap := make(map[string]interface{})
 
 	for _, variable := range variables {
@@ -392,6 +398,19 @@ func expandVariableGroupParameters(clients *client.AggregatedClient, d *schema.R
 		}
 	}
 
+	woVariables, err := writeonly.Variables(d)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(woVariables) > 0 && d.Get("key_vault.#").(int) > 0 {
+		return nil, nil, fmt.Errorf("variable_wo cannot be used with key_vault")
+	}
+	for _, variable := range woVariables {
+		if _, exists := variableMap[variable.Name]; exists {
+			return nil, nil, fmt.Errorf("variable %q is configured in both variable and variable_wo", variable.Name)
+		}
+		variableMap[variable.Name] = taskagent.VariableValue{Value: converter.String(variable.Value), IsSecret: converter.Bool(true)}
+	}
 	projectUUId, err := uuid.Parse(*projectID)
 	if err != nil {
 		return nil, nil, err
@@ -488,28 +507,38 @@ func isKeyVaultVariableGroupType(variableGrouptype *string) bool {
 //
 //	variables marked as secret will need to be pulled from the state itself
 func flattenVariables(d *schema.ResourceData, variableGroup *taskagent.VariableGroup) (interface{}, error) {
-	variables := make([]map[string]interface{}, len(*variableGroup.Variables))
+	variables := make([]map[string]interface{}, 0, len(*variableGroup.Variables))
+	woNames := writeonly.VariableNames(d)
+	remoteSecrets := map[string]bool{}
 
-	index := 0
 	for varName, varVal := range *variableGroup.Variables {
 		variableAsJSON, err := json.Marshal(varVal)
 		if err != nil {
 			return nil, fmt.Errorf("Unable to marshal variable into JSON: %+v", err)
 		}
 
+		if woNames[varName] {
+			var secret taskagent.AzureKeyVaultVariableValue
+			if err := json.Unmarshal(variableAsJSON, &secret); err != nil {
+				return nil, err
+			}
+			remoteSecrets[varName] = converter.ToBool(secret.IsSecret, false)
+			continue
+		}
+		var flattened map[string]interface{}
 		if isKeyVaultVariableGroupType(variableGroup.Type) {
-			variables[index], err = flattenKeyVaultVariable(variableAsJSON, varName)
+			flattened, err = flattenKeyVaultVariable(variableAsJSON, varName)
 		} else {
-			variables[index], err = flattenVariable(d, variableAsJSON, varName)
+			flattened, err = flattenVariable(d, variableAsJSON, varName)
 		}
 
 		if err != nil {
 			return nil, err
 		}
 
-		index++
+		variables = append(variables, flattened)
 	}
-
+	writeonly.RefreshVariables(d, remoteSecrets)
 	return variables, nil
 }
 

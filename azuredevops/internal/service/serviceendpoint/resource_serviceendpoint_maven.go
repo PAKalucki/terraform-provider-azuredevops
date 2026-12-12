@@ -7,14 +7,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/validate"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/validate"
 )
 
 // ResourceServiceEndpointMaven schema and implementation for Maven service endpoint resource
@@ -163,19 +165,19 @@ func resourceServiceEndpointMavenDelete(d *schema.ResourceData, m interface{}) e
 func expandServiceEndpointMaven(d *schema.ResourceData) (*serviceendpoint.ServiceEndpoint, error) {
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Type = converter.String("externalmavenrepository")
-	serviceEndpoint.Url = converter.String(d.Get("url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "url").(string))
 	authScheme := "Token"
 
 	authParams := make(map[string]string)
 
-	if x, ok := d.GetOk("authentication_token"); ok {
+	if x, ok := writeonly.GetOk(d, "authentication_token"); ok {
 		authScheme = "Token"
 		msi := x.([]interface{})[0].(map[string]interface{})
 		authParams["apitoken"], ok = msi["token"].(string)
 		if !ok {
 			return nil, errors.New("Unable to read 'token'")
 		}
-	} else if x, ok := d.GetOk("authentication_basic"); ok {
+	} else if x, ok := writeonly.GetOk(d, "authentication_basic"); ok {
 		authScheme = "UsernamePassword"
 		msi := x.([]interface{})[0].(map[string]interface{})
 		authParams["username"], ok = msi["username"].(string)
@@ -193,7 +195,7 @@ func expandServiceEndpointMaven(d *schema.ResourceData) (*serviceendpoint.Servic
 	}
 
 	serviceEndpoint.Data = &map[string]string{
-		"RepositoryId": d.Get("repository_id").(string),
+		"RepositoryId": writeonly.Get(d, "repository_id").(string),
 	}
 
 	return serviceEndpoint, nil
@@ -204,14 +206,14 @@ func flattenServiceEndpointMaven(d *schema.ResourceData, serviceEndpoint *servic
 	doBaseFlattening(d, serviceEndpoint)
 
 	if strings.EqualFold(*serviceEndpoint.Authorization.Scheme, "UsernamePassword") {
-		if _, ok := d.GetOk("authentication_basic"); !ok {
+		if _, ok := writeonly.GetOk(d, "authentication_basic"); !ok {
 			auth := make(map[string]interface{})
 			auth["username"] = ""
 			auth["password"] = ""
 			d.Set("authentication_basic", []interface{}{auth})
 		}
 	} else if strings.EqualFold(*serviceEndpoint.Authorization.Scheme, "Token") {
-		if _, ok := d.GetOk("authentication_token"); !ok {
+		if _, ok := writeonly.GetOk(d, "authentication_token"); !ok {
 			auth := make(map[string]interface{})
 			auth["token"] = ""
 			d.Set("authentication_token", []interface{}{auth})

@@ -7,14 +7,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointMarketplace() *schema.Resource {
@@ -149,18 +151,18 @@ func resourceServiceEndpointMarketplaceDelete(ctx context.Context, d *schema.Res
 func expandServiceEndpointMarketplace(d *schema.ResourceData) (*serviceendpoint.ServiceEndpoint, error) {
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Type = converter.String("TFSMarketplacePublishing")
-	serviceEndpoint.Url = converter.String(d.Get("url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "url").(string))
 	authScheme := "Token"
 
 	authParams := make(map[string]string)
-	if tokenAuth, ok := d.GetOk("authentication_token"); ok {
+	if tokenAuth, ok := writeonly.GetOk(d, "authentication_token"); ok {
 		authScheme = "Token"
 		token := tokenAuth.([]interface{})[0].(map[string]interface{})
 		authParams["apitoken"], ok = token["token"].(string)
 		if !ok {
 			return nil, errors.New(" unable to get `apitoken`.")
 		}
-	} else if basicAuth, ok := d.GetOk("authentication_basic"); ok {
+	} else if basicAuth, ok := writeonly.GetOk(d, "authentication_basic"); ok {
 		authScheme = "UsernamePassword"
 		unamePwd := basicAuth.([]interface{})[0].(map[string]interface{})
 		if v, exist := unamePwd["username"].(string); exist {
@@ -183,7 +185,7 @@ func flattenServiceEndpointMarketplace(d *schema.ResourceData, serviceEndpoint *
 
 	if serviceEndpoint.Authorization != nil && serviceEndpoint.Authorization.Scheme != nil {
 		if strings.EqualFold(*serviceEndpoint.Authorization.Scheme, "UsernamePassword") {
-			if _, ok := d.GetOk("authentication_basic"); !ok {
+			if _, ok := writeonly.GetOk(d, "authentication_basic"); !ok {
 				auth := make(map[string]interface{})
 				if serviceEndpoint.Authorization.Parameters != nil {
 					if v, exist := (*serviceEndpoint.Authorization.Parameters)["username"]; exist {

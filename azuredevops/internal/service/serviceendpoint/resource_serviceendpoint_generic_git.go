@@ -6,13 +6,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointGenericGit() *schema.Resource {
@@ -119,14 +121,14 @@ func resourceServiceEndpointGenericGitDelete(d *schema.ResourceData, m interface
 func expandServiceEndpointGenericGit(d *schema.ResourceData) *serviceendpoint.ServiceEndpoint {
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Type = converter.String("git")
-	serviceEndpoint.Url = converter.String(d.Get("repository_url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "repository_url").(string))
 	serviceEndpoint.Data = &map[string]string{
-		"accessExternalGitServer": strconv.FormatBool(d.Get("enable_pipelines_access").(bool)),
+		"accessExternalGitServer": strconv.FormatBool(writeonly.Get(d, "enable_pipelines_access").(bool)),
 	}
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"username": d.Get("username").(string),
-			"password": d.Get("password").(string),
+			"username": writeonly.Get(d, "username").(string),
+			"password": writeonly.Get(d, "password").(string),
 		},
 		Scheme: converter.String("UsernamePassword"),
 	}

@@ -1,0 +1,15 @@
+Community Terraform provider for Azure DevOps
+Maintained independently by PAKalucki.
+
+Derived from microsoft/terraform-provider-azuredevops:
+https://github.com/microsoft/terraform-provider-azuredevops
+Copyright (c) Microsoft Corporation. Licensed under the MIT License.
+The original copyright, permission and warranty notices are retained in LICENSE.
+Git history preserves upstream authorship and contributions.
+
+Fork additions and modifications copyright (c) 2026 PAKalucki,
+also provided under the MIT License.
+
+This fork is not affiliated with, sponsored by, or endorsed by Microsoft
+or HashiCorp. Product names identify compatible services and tools.
+Third-party code retains its own copyrights and licenses.

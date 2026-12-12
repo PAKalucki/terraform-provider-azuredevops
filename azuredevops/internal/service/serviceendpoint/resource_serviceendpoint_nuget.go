@@ -5,13 +5,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointNuGet() *schema.Resource {
@@ -131,8 +133,8 @@ func resourceServiceEndpointNuGetDelete(d *schema.ResourceData, m interface{}) e
 func expandServiceEndpointNuGet(d *schema.ResourceData) *serviceendpoint.ServiceEndpoint {
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Type = converter.String("externalnugetfeed")
-	serviceEndpoint.Url = converter.String(d.Get("feed_url").(string))
-	if apiKey := d.Get("api_key"); apiKey != "" {
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "feed_url").(string))
+	if apiKey := writeonly.Get(d, "api_key"); apiKey != "" {
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
 				"nugetkey": apiKey.(string),
@@ -141,7 +143,7 @@ func expandServiceEndpointNuGet(d *schema.ResourceData) *serviceendpoint.Service
 		}
 	}
 
-	if pat := d.Get("personal_access_token"); pat != "" {
+	if pat := writeonly.Get(d, "personal_access_token"); pat != "" {
 		serviceEndpoint.Type = converter.String("externalnugetfeed")
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
@@ -151,12 +153,12 @@ func expandServiceEndpointNuGet(d *schema.ResourceData) *serviceendpoint.Service
 		}
 	}
 
-	if uname := d.Get("username"); uname != "" {
+	if uname := writeonly.Get(d, "username"); uname != "" {
 		serviceEndpoint.Type = converter.String("externalnugetfeed")
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
 				"username": uname.(string),
-				"password": d.Get("password").(string),
+				"password": writeonly.Get(d, "password").(string),
 			},
 			Scheme: converter.String("UsernamePassword"),
 		}
@@ -170,11 +172,11 @@ func flattenServiceEndpointNuGet(d *schema.ResourceData, serviceEndpoint *servic
 
 	switch *serviceEndpoint.Authorization.Scheme {
 	case "None":
-		d.Set("api_key", d.Get("api_key"))
+		d.Set("api_key", writeonly.Get(d, "api_key"))
 	case "Token":
-		d.Set("personal_access_token", d.Get("personal_access_token"))
+		d.Set("personal_access_token", writeonly.Get(d, "personal_access_token"))
 	case "UsernamePassword":
 		d.Set("username", (*serviceEndpoint.Authorization.Parameters)["username"])
-		d.Set("password", d.Get("password"))
+		d.Set("password", writeonly.Get(d, "password"))
 	}
 }

@@ -63,7 +63,7 @@ The following arguments are supported:
 
 * `secret_value` - (Optional) The value of the secret variable.
 
--> **NOTE** Exactly one of `value` and `secret_value` must be specified.
+-> **NOTE** Exactly one of `value`, `secret_value` and `secret_value_wo` must be specified.
 
 ## Attributes Reference
 
@@ -98,3 +98,14 @@ terraform import azuredevops_variable_group_variable.example 00000000-0000-0000-
 ## PAT Permissions Required
 
 - **Variable Groups**: Read, Create, & Manage
+
+## Write-only secret inputs
+
+This fork supports Terraform 1.11+ write-only alternatives: `secret_value_wo`.
+
+For each `_wo` input, configure its positive `_wo_version` revision and increment
+it when rotating the secret. A required legacy secret can instead be supplied
+through its write-only alternative; do not set both. Write-only values are not
+exported as state attributes. Use ephemeral input variables to keep the input
+value out of saved plans. See the [complete guide](https://github.com/PAKalucki/terraform-provider-azuredevops/blob/main/docs/write-only-secrets.md)
+for variable collections, JSON credential maps, migration and examples.

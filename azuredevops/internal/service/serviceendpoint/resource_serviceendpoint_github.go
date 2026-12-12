@@ -6,13 +6,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 // ResourceServiceEndpointGitHub schema and implementation for github service endpoint resource
@@ -133,12 +135,12 @@ func expandServiceEndpointGitHub(d *schema.ResourceData) *serviceendpoint.Servic
 
 	parameters := map[string]string{}
 
-	if config, ok := d.GetOk("auth_personal"); ok {
+	if config, ok := writeonly.GetOk(d, "auth_personal"); ok {
 		scheme = "Token"
 		parameters = expandAuthPersonalSetGithub(config.(*schema.Set))
 	}
 
-	if config, ok := d.GetOk("auth_oauth"); ok {
+	if config, ok := writeonly.GetOk(d, "auth_oauth"); ok {
 		scheme = "OAuth"
 		parameters = expandAuthOauthSet(config.(*schema.Set))
 	}
@@ -179,7 +181,7 @@ func flattenServiceEndpointGitHub(d *schema.ResourceData, serviceEndpoint *servi
 		})
 	}
 	if strings.EqualFold(*serviceEndpoint.Authorization.Scheme, "Token") {
-		authPersonalSet := d.Get("auth_personal").(*schema.Set).List()
+		authPersonalSet := writeonly.Get(d, "auth_personal").(*schema.Set).List()
 		authPersonal := flattenAuthPerson(authPersonalSet)
 		if authPersonal != nil {
 			d.Set("auth_personal", authPersonal)

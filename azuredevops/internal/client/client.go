@@ -7,6 +7,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/dashboardextras"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/organization"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/pipelineschecksextras"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/securityroles"
+	"github.com/PAKalucki/terraform-provider-azuredevops/version"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/core"
@@ -33,11 +38,6 @@ import (
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/work"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/workitemtracking"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/workitemtrackingprocess"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/utils/sdk/dashboardextras"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/utils/sdk/organization"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/utils/sdk/pipelineschecksextras"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/utils/sdk/securityroles"
-	"github.com/microsoft/terraform-provider-azuredevops/version"
 )
 
 // AggregatedClient aggregates all of the underlying clients into a single data

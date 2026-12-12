@@ -5,14 +5,16 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointGitLab() *schema.Resource {
@@ -110,14 +112,14 @@ func expandServiceEndpointGitLab(d *schema.ResourceData) *serviceendpoint.Servic
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"apitoken": d.Get("api_token").(string),
+			"apitoken": writeonly.Get(d, "api_token").(string),
 		},
 		Scheme: converter.String("Token"),
 	}
 	serviceEndpoint.Type = converter.String("gitlab")
-	serviceEndpoint.Url = converter.String(d.Get("url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "url").(string))
 	serviceEndpoint.Data = &map[string]string{
-		"username": d.Get("username").(string),
+		"username": writeonly.Get(d, "username").(string),
 	}
 	return serviceEndpoint
 }

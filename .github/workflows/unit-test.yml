@@ -1,6 +1,8 @@
 name: Unit Test 
 
 on:
+  push:
+    branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
 
@@ -21,3 +23,6 @@ jobs:
 
     - name: Test (with go fmt check)
       run: make test
+
+    - name: Focused workload identity tests
+      run: go test -tags resource_serviceendpoint_workload_identity ./...

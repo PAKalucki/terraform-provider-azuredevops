@@ -5,13 +5,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 // ResourceServiceEndpointDockerRegistry schema and implementation for docker registry service endpoint resource
@@ -127,15 +129,15 @@ func expandServiceEndpointDockerRegistry(d *schema.ResourceData) *serviceendpoin
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"registry": d.Get("docker_registry").(string),
-			"username": d.Get("docker_username").(string),
-			"password": d.Get("docker_password").(string),
-			"email":    d.Get("docker_email").(string),
+			"registry": writeonly.Get(d, "docker_registry").(string),
+			"username": writeonly.Get(d, "docker_username").(string),
+			"password": writeonly.Get(d, "docker_password").(string),
+			"email":    writeonly.Get(d, "docker_email").(string),
 		},
 		Scheme: converter.String("UsernamePassword"),
 	}
 	serviceEndpoint.Data = &map[string]string{
-		"registrytype": d.Get("registry_type").(string),
+		"registrytype": writeonly.Get(d, "registry_type").(string),
 	}
 	serviceEndpoint.Type = converter.String("dockerregistry")
 	serviceEndpoint.Url = converter.String("https://hub.docker.com/") // DevOps UI sets hub.docker.com for both DockerHub and Others types

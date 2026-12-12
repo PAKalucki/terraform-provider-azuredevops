@@ -10,17 +10,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/model"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/validate"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/pipelines"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/model"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/validate"
 )
 
 const (
@@ -112,6 +114,7 @@ func ResourceBuildDefinition() *schema.Resource {
 					ValidateFunc: validation.IntAtLeast(1),
 				},
 			},
+			"variable_wo": writeonly.VariableSchema(),
 			bdVariable: {
 				Type:     schema.TypeSet,
 				Optional: true,
@@ -816,10 +819,15 @@ func flattenBuildVariables(d *schema.ResourceData, buildDefinition *build.BuildD
 	if buildDefinition.Variables == nil {
 		return nil
 	}
-	variables := make([]map[string]interface{}, len(*buildDefinition.Variables))
+	variables := make([]map[string]interface{}, 0, len(*buildDefinition.Variables))
+	woNames := writeonly.VariableNames(d)
+	remoteSecrets := map[string]bool{}
 
-	index := 0
 	for varName, varVal := range *buildDefinition.Variables {
+		if woNames[varName] {
+			remoteSecrets[varName] = converter.ToBool(varVal.IsSecret, false)
+			continue
+		}
 		var variable map[string]interface{}
 
 		isSecret := converter.ToBool(varVal.IsSecret, false)
@@ -836,10 +844,10 @@ func flattenBuildVariables(d *schema.ResourceData, buildDefinition *build.BuildD
 				variable = stateVal
 			}
 		}
-		variables[index] = variable
-		index++
+		variables = append(variables, variable)
 	}
 
+	writeonly.RefreshVariables(d, remoteSecrets)
 	return variables
 }
 
@@ -1277,7 +1285,7 @@ func expandVariables(d *schema.ResourceData) (*map[string]build.BuildDefinitionV
 	}
 
 	variablesList := variables.(*schema.Set).List()
-	if len(variablesList) == 0 {
+	if len(variablesList) == 0 && len(writeonly.VariableNames(d)) == 0 {
 		return nil, nil
 	}
 
@@ -1305,6 +1313,16 @@ func expandVariables(d *schema.ResourceData) (*map[string]build.BuildDefinitionV
 		}
 	}
 
+	woVariables, err := writeonly.Variables(d)
+	if err != nil {
+		return nil, err
+	}
+	for _, variable := range woVariables {
+		if _, exists := expandedVars[variable.Name]; exists {
+			return nil, fmt.Errorf("variable %q is configured in both variable and variable_wo", variable.Name)
+		}
+		expandedVars[variable.Name] = build.BuildDefinitionVariable{Value: converter.String(variable.Value), IsSecret: converter.Bool(true), AllowOverride: converter.Bool(variable.AllowOverride)}
+	}
 	return &expandedVars, nil
 }
 

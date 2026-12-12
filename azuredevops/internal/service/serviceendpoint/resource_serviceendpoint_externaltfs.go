@@ -5,13 +5,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointExternalTFS() *schema.Resource {
@@ -119,12 +121,12 @@ func resourceServiceEndpointExternalTFSDelete(d *schema.ResourceData, m interfac
 func expandServiceEndpointExternalTFS(d *schema.ResourceData) *serviceendpoint.ServiceEndpoint {
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Type = converter.String("externaltfs")
-	serviceEndpoint.Url = converter.String(d.Get("connection_url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "connection_url").(string))
 
 	scheme := "Token"
 	parameters := map[string]string{}
 
-	if config, ok := d.GetOk("auth_personal"); ok {
+	if config, ok := writeonly.GetOk(d, "auth_personal"); ok {
 		scheme = "Token"
 		parameters = expandAuthPersonalSetExternalTFS(config.(*schema.Set))
 	}

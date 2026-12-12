@@ -7,13 +7,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"gopkg.in/yaml.v3"
 )
 
@@ -247,11 +249,11 @@ func resourceServiceEndpointKubernetesDelete(d *schema.ResourceData, m interface
 func expandServiceEndpointKubernetes(d *schema.ResourceData) (*serviceendpoint.ServiceEndpoint, error) {
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Type = converter.String("kubernetes")
-	serviceEndpoint.Url = converter.String(d.Get("apiserver_url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "apiserver_url").(string))
 
-	switch d.Get("authorization_type").(string) {
+	switch writeonly.Get(d, "authorization_type").(string) {
 	case "AzureSubscription":
-		configurationRaw := d.Get("azure_subscription").(*schema.Set).List()
+		configurationRaw := writeonly.Get(d, "azure_subscription").(*schema.Set).List()
 		configuration := configurationRaw[0].(map[string]interface{})
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
@@ -271,7 +273,7 @@ func expandServiceEndpointKubernetes(d *schema.ResourceData) (*serviceendpoint.S
 			"clusterAdmin":          strconv.FormatBool(configuration["cluster_admin"].(bool)),
 		}
 	case "Kubeconfig":
-		configurationRaw := d.Get("kubeconfig").([]interface{})
+		configurationRaw := writeonly.Get(d, "kubeconfig").([]interface{})
 		configuration := configurationRaw[0].(map[string]interface{})
 
 		clusterContextInput := configuration["cluster_context"].(string)
@@ -306,7 +308,7 @@ func expandServiceEndpointKubernetes(d *schema.ResourceData) (*serviceendpoint.S
 			"acceptUntrustedCerts": fmt.Sprintf("%v", configuration["accept_untrusted_certs"].(bool)),
 		}
 	case "ServiceAccount":
-		configurationRaw := d.Get("service_account").([]interface{})
+		configurationRaw := writeonly.Get(d, "service_account").([]interface{})
 		configuration := configurationRaw[0].(map[string]interface{})
 
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
@@ -374,7 +376,7 @@ func flattenServiceEndpointKubernetes(d *schema.ResourceData, serviceEndpoint *s
 
 		kubeconfig = map[string]interface{}{}
 
-		if kubeconfigSet := d.Get("kubeconfig").([]interface{}); len(kubeconfigSet) != 0 {
+		if kubeconfigSet := writeonly.Get(d, "kubeconfig").([]interface{}); len(kubeconfigSet) != 0 {
 			if v, ok := kubeconfigSet[0].(map[string]interface{})["kube_config"]; ok {
 				kubeconfig["kube_config"] = v.(string)
 			}
@@ -400,7 +402,7 @@ func flattenServiceEndpointKubernetes(d *schema.ResourceData, serviceEndpoint *s
 		d.Set("kubeconfig", kubeconfigList)
 	case "ServiceAccount":
 		var serviceAccount map[string]interface{}
-		serviceAccountSet := d.Get("service_account").([]interface{})
+		serviceAccountSet := writeonly.Get(d, "service_account").([]interface{})
 
 		if len(serviceAccountSet) == 0 {
 			serviceAccount = map[string]interface{}{

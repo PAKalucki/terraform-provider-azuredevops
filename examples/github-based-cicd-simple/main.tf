@@ -6,7 +6,7 @@
 terraform {
   required_providers {
     azuredevops = {
-      source = "microsoft/azuredevops"
+      source = "pakalucki/azuredevops"
       version = ">=0.1.0"
     }
   }
@@ -35,7 +35,7 @@ resource "azuredevops_build_definition" "nightly_build" {
 
   repository {
     repo_type             = "GitHub"
-    repo_id               = "microsoft/terraform-provider-azuredevops"
+    repo_id               = "PAKalucki/terraform-provider-azuredevops"
     branch_name           = "master"
     yml_path              = ".azdo/azure-pipeline-nightly.yml"
     service_connection_id = azuredevops_serviceendpoint_github.github_serviceendpoint.id

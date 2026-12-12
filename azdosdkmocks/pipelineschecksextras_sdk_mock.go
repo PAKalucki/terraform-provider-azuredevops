@@ -8,7 +8,7 @@ import (
 	context "context"
 	reflect "reflect"
 
-	pipelineschecksextras "github.com/microsoft/terraform-provider-azuredevops/azuredevops/utils/sdk/pipelineschecksextras"
+	pipelineschecksextras "github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/pipelineschecksextras"
 	gomock "go.uber.org/mock/gomock"
 )
 

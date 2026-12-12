@@ -5,13 +5,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/model"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/model"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointBitBucket() *schema.Resource {
@@ -129,10 +131,10 @@ func resourceServiceEndpointBitbucketDelete(d *schema.ResourceData, m interface{
 
 func expandServiceEndpointBitBucket(d *schema.ResourceData) *serviceendpoint.ServiceEndpoint {
 	serviceEndpoint := doBaseExpansion(d)
-	if apiToken, ok := d.GetOk("api_token"); ok {
+	if apiToken, ok := writeonly.GetOk(d, "api_token"); ok {
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
-				"email":    d.Get("email").(string),
+				"email":    writeonly.Get(d, "email").(string),
 				"apitoken": apiToken.(string),
 			},
 			Scheme: converter.String("Token"),
@@ -140,8 +142,8 @@ func expandServiceEndpointBitBucket(d *schema.ResourceData) *serviceendpoint.Ser
 	} else {
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
-				"username": d.Get("username").(string),
-				"password": d.Get("password").(string),
+				"username": writeonly.Get(d, "username").(string),
+				"password": writeonly.Get(d, "password").(string),
 			},
 			Scheme: converter.String("UsernamePassword"),
 		}

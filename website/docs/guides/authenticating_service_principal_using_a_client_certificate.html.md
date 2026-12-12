@@ -30,7 +30,7 @@ A certificate password may be specified with the `ARM_CLIENT_CERTIFICATE_PASSWOR
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=1"
     }
   }
@@ -56,7 +56,7 @@ resource "azuredevops_project" "project" {
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=1"
     }
   }

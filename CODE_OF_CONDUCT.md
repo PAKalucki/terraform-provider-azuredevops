@@ -1,10 +1,9 @@
-# Microsoft Open Source Code of Conduct
+# Community conduct
 
-This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
+Be respectful, constructive and considerate. Harassment, threats, discrimination,
+sharing private information and deliberately disruptive behavior are not welcome.
 
-Resources:
-
-- [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/)
-- [Microsoft Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/)
-- Contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with questions or concerns
-- Employees can reach out at [aka.ms/opensource/moderation-support](https://aka.ms/opensource/moderation-support)
+Discuss technical disagreements with evidence and focus criticism on the work.
+The maintainer may edit or remove abusive content and restrict participation.
+Use GitHub's reporting tools for abuse. Do not contact Microsoft's former
+project reporting addresses for conduct in this independently maintained fork.

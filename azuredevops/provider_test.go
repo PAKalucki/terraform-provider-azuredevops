@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops"
 	"github.com/stretchr/testify/require"
 )
 
@@ -111,6 +111,7 @@ func TestProvider_HasChildResources(t *testing.T) {
 		"azuredevops_serviceendpoint_ssh",
 		"azuredevops_serviceendpoint_visualstudiomarketplace",
 		"azuredevops_serviceendpoint_workload_identity",
+		"azuredevops_serviceendpoint_project_permissions",
 		"azuredevops_servicehook_permissions",
 		"azuredevops_servicehook_storage_queue_pipelines",
 		"azuredevops_servicehook_webhook_tfs",
@@ -255,4 +256,8 @@ func TestProvider_SchemaIsValid(t *testing.T) {
 		require.Equal(t, test.sensitive, schema[test.name].Sensitive, "A property in the schema has an incorrect sensitivity value")
 		require.Equal(t, test.required, schema[test.name].Required, "A property in the schema has an incorrect required value")
 	}
+}
+
+func TestProvider_AllResourceSchemasValid(t *testing.T) {
+	require.NoError(t, azuredevops.Provider().InternalValidate())
 }

@@ -5,13 +5,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 // ResourceServiceEndpointRunPipeline schema and implementation for Azure DevOps service endpoint resource
@@ -121,14 +123,14 @@ func expandServiceEndpointRunPipeline(d *schema.ResourceData) *serviceendpoint.S
 	serviceEndpoint.Type = converter.String("azdoapi")
 
 	scheme := "Token"
-	parameters := rpExpandAuthPersonalSet(d.Get("auth_personal").(*schema.Set))
+	parameters := rpExpandAuthPersonalSet(writeonly.Get(d, "auth_personal").(*schema.Set))
 
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &parameters,
 		Scheme:     &scheme,
 	}
 
-	org := d.Get("organization_name").(string)
+	org := writeonly.Get(d, "organization_name").(string)
 	serviceUrl := fmt.Sprint("https://dev.azure.com/", org)
 	serviceEndpoint.Url = &serviceUrl
 
@@ -151,7 +153,7 @@ func rpExpandAuthPersonalSet(d *schema.Set) map[string]string {
 // Convert AzDO data structure to internal Terraform data structure
 func flattenServiceEndpointRunPipeline(d *schema.ResourceData, serviceEndpoint *serviceendpoint.ServiceEndpoint) {
 	doBaseFlattening(d, serviceEndpoint)
-	authPersonalSet := d.Get("auth_personal").(*schema.Set).List()
+	authPersonalSet := writeonly.Get(d, "auth_personal").(*schema.Set).List()
 	if len(authPersonalSet) == 1 {
 		if authPersonal, ok := authPersonalSet[0].(map[string]interface{}); ok {
 			d.Set("auth_personal", []interface{}{authPersonal})

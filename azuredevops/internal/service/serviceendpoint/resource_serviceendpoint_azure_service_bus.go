@@ -5,14 +5,16 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointAzureServiceBus() *schema.Resource {
@@ -106,14 +108,14 @@ func expandServiceEndpointAzureServiceBus(d *schema.ResourceData) *serviceendpoi
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"serviceBusConnectionString": d.Get("connection_string").(string),
+			"serviceBusConnectionString": writeonly.Get(d, "connection_string").(string),
 		},
 		Scheme: converter.String("None"),
 	}
 	serviceEndpoint.Type = converter.String("AzureServiceBus")
 	serviceEndpoint.Url = converter.String("https://management.core.windows.net/")
 	serviceEndpoint.Data = &map[string]string{
-		"serviceBusQueueName": d.Get("queue_name").(string),
+		"serviceBusQueueName": writeonly.Get(d, "queue_name").(string),
 	}
 	return serviceEndpoint
 }

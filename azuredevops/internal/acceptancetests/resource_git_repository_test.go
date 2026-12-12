@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/acceptancetests/testutils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/git"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/acceptancetests/testutils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 )
 
 func TestAccGitRepository_withDefaultBranch(t *testing.T) {
@@ -551,7 +551,7 @@ resource "azuredevops_git_repository" "test" {
   initialization {
     init_type   = "Import"
     source_type = "Git"
-    source_url  = "https://github.com/microsoft/terraform-provider-azuredevops.git"
+    source_url  = "https://github.com/PAKalucki/terraform-provider-azuredevops.git"
   }
 }
 `, projectName, repoName)

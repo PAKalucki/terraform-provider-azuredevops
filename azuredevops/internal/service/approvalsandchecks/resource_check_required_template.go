@@ -3,9 +3,9 @@ package approvalsandchecks
 import (
 	"fmt"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/pipelineschecksextras"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/utils/sdk/pipelineschecksextras"
 )
 
 var validRepositoryTypes = []string{"azuregit", "github", "githubenterprise", "bitbucket"}

@@ -3,8 +3,8 @@ package acceptancetests
 import (
 	"testing"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/acceptancetests/testutils"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/acceptancetests/testutils"
 )
 
 // validates that an apply followed by another apply (i.e., resource update) will be reflected in AzDO and the

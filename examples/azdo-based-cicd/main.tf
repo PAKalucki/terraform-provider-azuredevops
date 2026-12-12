@@ -4,7 +4,7 @@
 terraform {
   required_providers {
     azuredevops = {
-      source = "microsoft/azuredevops"
+      source = "pakalucki/azuredevops"
       version = ">=0.1.0"
     }
   }

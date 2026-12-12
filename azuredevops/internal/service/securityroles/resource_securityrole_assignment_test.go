@@ -10,11 +10,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azdosdkmocks"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/securityroles"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/microsoft/terraform-provider-azuredevops/azdosdkmocks"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/utils/sdk/securityroles"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )

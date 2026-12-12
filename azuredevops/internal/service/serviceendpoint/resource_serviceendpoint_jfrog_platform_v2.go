@@ -6,13 +6,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/validate"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/validate"
 )
 
 // ResourceServiceEndpointJFrogPlatformV2 schema and implementation for JFrog Artifactory service endpoint resource
@@ -155,19 +157,19 @@ func resourceServiceEndpointJFrogPlatformV2Delete(d *schema.ResourceData, m inte
 func expandServiceEndpointJFrogPlatformV2(d *schema.ResourceData) (*serviceendpoint.ServiceEndpoint, error) {
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Type = converter.String("jfrogPlatformService")
-	serviceEndpoint.Url = converter.String(d.Get("url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "url").(string))
 	authScheme := "Token"
 
 	authParams := make(map[string]string)
 
-	if x, ok := d.GetOk("authentication_token"); ok {
+	if x, ok := writeonly.GetOk(d, "authentication_token"); ok {
 		authScheme = "Token"
 		msi := x.([]interface{})[0].(map[string]interface{})
 		authParams["apitoken"], ok = msi["token"].(string)
 		if !ok {
 			return nil, errors.New("Unable to read 'token'")
 		}
-	} else if x, ok := d.GetOk("authentication_basic"); ok {
+	} else if x, ok := writeonly.GetOk(d, "authentication_basic"); ok {
 		authScheme = "UsernamePassword"
 		msi := x.([]interface{})[0].(map[string]interface{})
 		authParams["username"], ok = msi["username"].(string)

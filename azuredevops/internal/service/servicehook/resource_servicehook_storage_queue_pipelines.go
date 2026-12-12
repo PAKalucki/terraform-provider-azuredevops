@@ -6,13 +6,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/servicehooks"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 )
 
 func ResourceServicehookStorageQueuePipelines() *schema.Resource {
@@ -100,7 +102,7 @@ func resourceServicehookStorageQueuePipelinesRead(d *schema.ResourceData, m inte
 		return err
 	}
 
-	flattenServicehookStorageQueuePipelines(d, subscription, d.Get("account_key").(string))
+	flattenServicehookStorageQueuePipelines(d, subscription, writeonly.Get(d, "account_key").(string))
 	return nil
 }
 
@@ -129,16 +131,16 @@ func resourceServicehookStorageQueuePipelinesDelete(d *schema.ResourceData, m in
 }
 
 func expandServicehookStorageQueuePipelines(d *schema.ResourceData) *servicehooks.Subscription {
-	visiTimeout := strconv.Itoa(d.Get("visi_timeout").(int))
-	ttl := strconv.Itoa(d.Get("ttl").(int))
+	visiTimeout := strconv.Itoa(writeonly.Get(d, "visi_timeout").(int))
+	ttl := strconv.Itoa(writeonly.Get(d, "ttl").(int))
 	publisherInputs, eventType := expandPipelinesEventConfig(d)
 	return &servicehooks.Subscription{
 		ConsumerActionId: converter.String("enqueue"),
 		ConsumerId:       converter.String("azureStorageQueue"),
 		ConsumerInputs: &map[string]string{
-			"accountName": d.Get("account_name").(string),
-			"accountKey":  d.Get("account_key").(string),
-			"queueName":   d.Get("queue_name").(string),
+			"accountName": writeonly.Get(d, "account_name").(string),
+			"accountKey":  writeonly.Get(d, "account_key").(string),
+			"queueName":   writeonly.Get(d, "queue_name").(string),
 			"visiTimeout": visiTimeout,
 			"ttl":         ttl,
 		},

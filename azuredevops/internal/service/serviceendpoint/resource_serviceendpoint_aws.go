@@ -6,12 +6,14 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 // ResourceServiceEndpointAws schema and implementation for aws service endpoint resource
@@ -148,13 +150,13 @@ func expandServiceEndpointAws(d *schema.ResourceData) *serviceendpoint.ServiceEn
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"username":        d.Get("access_key_id").(string),
-			"password":        d.Get("secret_access_key").(string),
-			"sessionToken":    d.Get("session_token").(string),
-			"assumeRoleArn":   d.Get("role_to_assume").(string),
-			"roleSessionName": d.Get("role_session_name").(string),
-			"externalId":      d.Get("external_id").(string),
-			"useOIDC":         strconv.FormatBool(d.Get("use_oidc").(bool)),
+			"username":        writeonly.Get(d, "access_key_id").(string),
+			"password":        writeonly.Get(d, "secret_access_key").(string),
+			"sessionToken":    writeonly.Get(d, "session_token").(string),
+			"assumeRoleArn":   writeonly.Get(d, "role_to_assume").(string),
+			"roleSessionName": writeonly.Get(d, "role_session_name").(string),
+			"externalId":      writeonly.Get(d, "external_id").(string),
+			"useOIDC":         strconv.FormatBool(writeonly.Get(d, "use_oidc").(bool)),
 		},
 		Scheme: converter.String("UsernamePassword"),
 	}

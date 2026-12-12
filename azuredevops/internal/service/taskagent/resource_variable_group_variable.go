@@ -7,12 +7,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/taskagent"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 const VariableGroupVariable = "azuredevops_variable_group_variable"
@@ -121,8 +123,8 @@ func resourceVariableGroupVariableCreateUpdate(d *schema.ResourceData, m interfa
 	cfgMap := d.GetRawConfig().AsValueMap()
 	if val := cfgMap["value"]; !val.IsNull() {
 		value = val.AsString()
-	} else if val := cfgMap["secret_value"]; !val.IsNull() {
-		value = val.AsString()
+	} else if !cfgMap["secret_value"].IsNull() || !writeonly.Raw(d, "secret_value_wo").IsNull() {
+		value = writeonly.Get(d, "secret_value").(string)
 		isSecret = true
 	}
 	vars[name] = map[string]any{

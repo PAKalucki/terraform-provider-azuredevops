@@ -6,13 +6,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 // ResourceServiceEndpointServiceFabric schema and implementation for ServiceFabric service endpoint resource
@@ -229,8 +231,8 @@ func resourceServiceEndpointServiceFabricDelete(d *schema.ResourceData, m interf
 func expandServiceEndpointServiceFabric(d *schema.ResourceData) (*serviceendpoint.ServiceEndpoint, error) {
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Type = converter.String("servicefabric")
-	serviceEndpoint.Url = converter.String(d.Get("cluster_endpoint").(string))
-	certificate, certificateOk := d.GetOk("certificate")
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "cluster_endpoint").(string))
+	certificate, certificateOk := writeonly.GetOk(d, "certificate")
 	if certificateOk {
 		configuration := certificate.([]interface{})[0].(map[string]interface{})
 		parameters := expandServiceEndpointServiceFabricServerCertificateLookup(configuration)
@@ -243,7 +245,7 @@ func expandServiceEndpointServiceFabric(d *schema.ResourceData) (*serviceendpoin
 		return serviceEndpoint, nil
 	}
 
-	azureActiveDirectory, azureActiveDirectoryExists := d.GetOk("azure_active_directory")
+	azureActiveDirectory, azureActiveDirectoryExists := writeonly.GetOk(d, "azure_active_directory")
 	if azureActiveDirectoryExists {
 		configuration := azureActiveDirectory.([]interface{})[0].(map[string]interface{})
 		parameters := expandServiceEndpointServiceFabricServerCertificateLookup(configuration)
@@ -256,7 +258,7 @@ func expandServiceEndpointServiceFabric(d *schema.ResourceData) (*serviceendpoin
 		return serviceEndpoint, nil
 	}
 
-	none, noneExists := d.GetOk("none")
+	none, noneExists := writeonly.GetOk(d, "none")
 	if noneExists {
 		configuration := none.([]interface{})[0].(map[string]interface{})
 		parameters := map[string]string{
@@ -289,7 +291,7 @@ func expandServiceEndpointServiceFabricServerCertificateLookup(configuration map
 
 func flattenServiceFabricCertificate(d *schema.ResourceData, serviceEndpoint *serviceendpoint.ServiceEndpoint) interface{} {
 	result := flattenServiceEndpointServiceFabricServerCertificateLookup(serviceEndpoint)
-	if certificate, ok := d.GetOk("certificate"); ok {
+	if certificate, ok := writeonly.GetOk(d, "certificate"); ok {
 		configuration := certificate.([]interface{})[0].(map[string]interface{})
 		if v, ok := configuration["client_certificate"]; ok {
 			result[0]["client_certificate"] = v.(string)
@@ -305,7 +307,7 @@ func flattenServiceFabricCertificate(d *schema.ResourceData, serviceEndpoint *se
 func flattenServiceFabricAzureActiveDirectory(d *schema.ResourceData, serviceEndpoint *serviceendpoint.ServiceEndpoint) interface{} {
 	result := flattenServiceEndpointServiceFabricServerCertificateLookup(serviceEndpoint)
 	result[0]["username"] = (*serviceEndpoint.Authorization.Parameters)["username"]
-	if azureActiveDirectory, ok := d.GetOk("azure_active_directory"); ok {
+	if azureActiveDirectory, ok := writeonly.GetOk(d, "azure_active_directory"); ok {
 		configuration := azureActiveDirectory.([]interface{})[0].(map[string]interface{})
 		if v, ok := configuration["password"]; ok {
 			result[0]["password"] = v.(string)

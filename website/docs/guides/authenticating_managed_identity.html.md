@@ -30,7 +30,7 @@ A provider block is _technically_ optional when using environment variables. Eve
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=0.1.0"
     }
   }
@@ -48,7 +48,7 @@ It's also possible to configure a managed identity within the provider block:
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=1"
     }
   }

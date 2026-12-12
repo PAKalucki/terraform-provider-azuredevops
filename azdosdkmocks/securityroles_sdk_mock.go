@@ -8,7 +8,7 @@ import (
 	context "context"
 	reflect "reflect"
 
-	securityroles "github.com/microsoft/terraform-provider-azuredevops/azuredevops/utils/sdk/securityroles"
+	securityroles "github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/securityroles"
 	gomock "go.uber.org/mock/gomock"
 )
 

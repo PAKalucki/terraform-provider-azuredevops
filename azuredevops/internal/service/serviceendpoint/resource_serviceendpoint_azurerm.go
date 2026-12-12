@@ -6,15 +6,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/serviceendpoint/migration"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/serviceendpoint/migration"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 const endpointValidationTimeoutSeconds = 60 * time.Second
@@ -228,7 +230,7 @@ func resourceServiceEndpointAzureRMCreate(d *schema.ResourceData, m interface{})
 
 	serviceEndpoint.Id = resp.Id
 	if shouldValidate(endpointFeatures(d)) {
-		if err := validateServiceEndpoint(clients, serviceEndpoint, d.Get("project_id").(string), endpointValidationTimeoutSeconds); err != nil {
+		if err := validateServiceEndpoint(clients, serviceEndpoint, writeonly.Get(d, "project_id").(string), endpointValidationTimeoutSeconds); err != nil {
 			if delErr := clients.ServiceEndpointClient.DeleteServiceEndpoint(
 				clients.Ctx,
 				serviceendpoint.DeleteServiceEndpointArgs{
@@ -267,7 +269,7 @@ func resourceServiceEndpointAzureRMRead(d *schema.ResourceData, m interface{}) e
 		return fmt.Errorf("unexpected nil service endpoint, ID: (%v), project ID: (%v)", getArgs.EndpointId, getArgs.Project)
 	}
 
-	d.Set("features", d.Get("features"))
+	d.Set("features", writeonly.Get(d, "features"))
 
 	if err = checkServiceConnection(serviceEndpoint); err != nil {
 		return err
@@ -284,7 +286,7 @@ func resourceServiceEndpointAzureRMUpdate(d *schema.ResourceData, m interface{})
 	}
 
 	if shouldValidate(endpointFeatures(d)) {
-		if err := validateServiceEndpoint(clients, serviceEndpoint, d.Get("project_id").(string), endpointValidationTimeoutSeconds); err != nil {
+		if err := validateServiceEndpoint(clients, serviceEndpoint, writeonly.Get(d, "project_id").(string), endpointValidationTimeoutSeconds); err != nil {
 			return err
 		}
 	}
@@ -310,15 +312,15 @@ func resourceServiceEndpointAzureRMDelete(d *schema.ResourceData, m interface{})
 func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.ServiceEndpoint, error) {
 	serviceEndpoint := doBaseExpansion(d)
 
-	serviceEndPointAuthenticationScheme := EndpointAuthenticationScheme(d.Get("service_endpoint_authentication_scheme").(string))
+	serviceEndPointAuthenticationScheme := EndpointAuthenticationScheme(writeonly.Get(d, "service_endpoint_authentication_scheme").(string))
 
 	// Validate one of either subscriptionId or managementGroupId is set
-	subId := d.Get("azurerm_subscription_id").(string)
-	subName := d.Get("azurerm_subscription_name").(string)
+	subId := writeonly.Get(d, "azurerm_subscription_id").(string)
+	subName := writeonly.Get(d, "azurerm_subscription_name").(string)
 
-	mgmtGrpId := d.Get("azurerm_management_group_id").(string)
-	mgmtGrpName := d.Get("azurerm_management_group_name").(string)
-	environment := d.Get("environment").(string)
+	mgmtGrpId := writeonly.Get(d, "azurerm_management_group_id").(string)
+	mgmtGrpName := writeonly.Get(d, "azurerm_management_group_name").(string)
+	environment := writeonly.Get(d, "environment").(string)
 
 	scopeLevelMap := map[string][]string{
 		"subscription":    {subId, subName},
@@ -334,12 +336,12 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 
 	serviceEndPointAuthenticationSchemeHasCreationMode := serviceEndPointAuthenticationScheme == ServicePrincipal || serviceEndPointAuthenticationScheme == WorkloadIdentityFederation
 
-	if _, ok := d.GetOk("azurerm_subscription_id"); ok {
-		scope = fmt.Sprintf("/subscriptions/%s", d.Get("azurerm_subscription_id"))
+	if _, ok := writeonly.GetOk(d, "azurerm_subscription_id"); ok {
+		scope = fmt.Sprintf("/subscriptions/%s", writeonly.Get(d, "azurerm_subscription_id"))
 		scopeLevel = "Subscription"
 		if serviceEndPointAuthenticationSchemeHasCreationMode {
-			if _, ok := d.GetOk("resource_group"); ok {
-				scope += fmt.Sprintf("/resourcegroups/%s", d.Get("resource_group"))
+			if _, ok := writeonly.GetOk(d, "resource_group"); ok {
+				scope += fmt.Sprintf("/resourcegroups/%s", writeonly.Get(d, "resource_group"))
 				scopeLevel = "ResourceGroup"
 			}
 		}
@@ -347,8 +349,8 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 
 	var credentials map[string]interface{}
 
-	if _, ok := d.GetOk("credentials"); ok {
-		credentials = d.Get("credentials").([]interface{})[0].(map[string]interface{})
+	if _, ok := writeonly.GetOk(d, "credentials"); ok {
+		credentials = writeonly.Get(d, "credentials").([]interface{})[0].(map[string]interface{})
 	}
 
 	hasCredentials := len(credentials) > 0
@@ -371,7 +373,7 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 					"authenticationType":  "spnKey",
 					"serviceprincipalid":  "",
 					"serviceprincipalkey": "",
-					"tenantid":            d.Get("azurerm_spn_tenantid").(string),
+					"tenantid":            writeonly.Get(d, "azurerm_spn_tenantid").(string),
 				},
 				Scheme: converter.String(string(serviceEndPointAuthenticationScheme)),
 			}
@@ -380,7 +382,7 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 			serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 				Parameters: &map[string]string{
 					"serviceprincipalid": credentials["serviceprincipalid"].(string),
-					"tenantid":           d.Get("azurerm_spn_tenantid").(string),
+					"tenantid":           writeonly.Get(d, "azurerm_spn_tenantid").(string),
 				},
 				Scheme: converter.String(string(serviceEndPointAuthenticationScheme)),
 			}
@@ -411,7 +413,7 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 	case ManagedServiceIdentity:
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
-				"tenantid": d.Get("azurerm_spn_tenantid").(string),
+				"tenantid": writeonly.Get(d, "azurerm_spn_tenantid").(string),
 			},
 			Scheme: converter.String(string(serviceEndPointAuthenticationScheme)),
 		}
@@ -425,7 +427,7 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 			serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 				Parameters: &map[string]string{
 					"serviceprincipalid": "",
-					"tenantid":           d.Get("azurerm_spn_tenantid").(string),
+					"tenantid":           writeonly.Get(d, "azurerm_spn_tenantid").(string),
 				},
 				Scheme: converter.String(string(serviceEndPointAuthenticationScheme)),
 			}
@@ -438,7 +440,7 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 			serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 				Parameters: &map[string]string{
 					"serviceprincipalid": servicePrincipalId,
-					"tenantid":           d.Get("azurerm_spn_tenantid").(string),
+					"tenantid":           writeonly.Get(d, "azurerm_spn_tenantid").(string),
 				},
 				Scheme: converter.String(string(serviceEndPointAuthenticationScheme)),
 			}
@@ -461,7 +463,7 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 	case "AzureGermanCloud":
 		endpointUrl = "https://management.microsoftazure.de"
 	case "AzureStack":
-		if serverUrl, ok := d.GetOk("server_url"); ok {
+		if serverUrl, ok := writeonly.GetOk(d, "server_url"); ok {
 			endpointUrl = serverUrl.(string)
 		} else {
 			return nil, fmt.Errorf("`server_url` is required when `environment` is `AzureStack`")
@@ -470,18 +472,18 @@ func expandServiceEndpointAzureRM(d *schema.ResourceData) (*serviceendpoint.Serv
 
 	if scopeLevel == "Subscription" || scopeLevel == "ResourceGroup" {
 		(*serviceEndpoint.Data)["scopeLevel"] = "Subscription"
-		(*serviceEndpoint.Data)["subscriptionId"] = d.Get("azurerm_subscription_id").(string)
-		(*serviceEndpoint.Data)["subscriptionName"] = d.Get("azurerm_subscription_name").(string)
+		(*serviceEndpoint.Data)["subscriptionId"] = writeonly.Get(d, "azurerm_subscription_id").(string)
+		(*serviceEndpoint.Data)["subscriptionName"] = writeonly.Get(d, "azurerm_subscription_name").(string)
 	}
 
 	if scopeLevel == "ResourceGroup" {
 		(*serviceEndpoint.Authorization.Parameters)["scope"] = scope
 	}
 
-	if _, ok := d.GetOk("azurerm_management_group_id"); ok {
+	if _, ok := writeonly.GetOk(d, "azurerm_management_group_id"); ok {
 		(*serviceEndpoint.Data)["scopeLevel"] = "ManagementGroup"
-		(*serviceEndpoint.Data)["managementGroupId"] = d.Get("azurerm_management_group_id").(string)
-		(*serviceEndpoint.Data)["managementGroupName"] = d.Get("azurerm_management_group_name").(string)
+		(*serviceEndpoint.Data)["managementGroupId"] = writeonly.Get(d, "azurerm_management_group_id").(string)
+		(*serviceEndpoint.Data)["managementGroupName"] = writeonly.Get(d, "azurerm_management_group_name").(string)
 	}
 
 	serviceEndpoint.Type = converter.String("azurerm")
@@ -522,7 +524,7 @@ func flattenServiceEndpointAzureRM(d *schema.ResourceData, serviceEndpoint *serv
 	}
 
 	if (*serviceEndpoint.Data)["creationMode"] == "Manual" {
-		if _, ok := d.GetOk("credentials"); !ok {
+		if _, ok := writeonly.GetOk(d, "credentials"); !ok {
 			credentials := make(map[string]interface{})
 			credentials["serviceprincipalid"] = (*serviceEndpoint.Authorization.Parameters)["serviceprincipalid"]
 			credentials["serviceprincipalkey"] = ""
@@ -580,7 +582,7 @@ func validateScopeLevel(scopeMap map[string][]string) error {
 }
 
 func endpointFeatures(d *schema.ResourceData) map[string]interface{} {
-	features := d.Get("features").([]interface{})
+	features := writeonly.Get(d, "features").([]interface{})
 	if len(features) != 0 {
 		return features[0].(map[string]interface{})
 	}

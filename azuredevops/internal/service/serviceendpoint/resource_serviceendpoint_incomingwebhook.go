@@ -5,12 +5,14 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 // ResourceServiceEndpointIncomingWebhook schema and implementation for incoming webhook service endpoint resource
@@ -116,9 +118,9 @@ func expandServiceEndpointIncomingWebhook(d *schema.ResourceData) *serviceendpoi
 	serviceEndpoint.Type = converter.String("incomingwebhook")
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"webhookname": d.Get("webhook_name").(string),
-			"secret":      d.Get("secret").(string),
-			"header":      d.Get("http_header").(string),
+			"webhookname": writeonly.Get(d, "webhook_name").(string),
+			"secret":      writeonly.Get(d, "secret").(string),
+			"header":      writeonly.Get(d, "http_header").(string),
 		},
 		Scheme: converter.String("None"),
 	}

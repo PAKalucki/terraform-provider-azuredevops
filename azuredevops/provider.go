@@ -7,35 +7,37 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/entrauth/aztfauth"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/approvalsandchecks"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/build"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/core"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/dashboard"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/extension"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/feed"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/git"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/graph"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/identity"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/memberentitlementmanagement"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/permissions"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/policy/branch"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/policy/repository"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/security"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/securityroles"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/serviceendpoint"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/servicehook"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/taskagent"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/wiki"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/workitemtracking"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/workitemtrackingprocess"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/approvalsandchecks"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/build"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/core"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/dashboard"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/extension"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/feed"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/git"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/graph"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/identity"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/memberentitlementmanagement"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/permissions"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/policy/branch"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/policy/repository"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/security"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/securityroles"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/servicehook"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/taskagent"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/wiki"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/workitemtracking"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/workitemtrackingprocess"
 )
 
 // Provider - The top level Azure DevOps Provider definition.
@@ -143,6 +145,7 @@ func Provider() *schema.Provider {
 			"azuredevops_serviceendpoint_ssh":                         serviceendpoint.ResourceServiceEndpointSSH(),
 			"azuredevops_serviceendpoint_visualstudiomarketplace":     serviceendpoint.ResourceServiceEndpointMarketplace(),
 			"azuredevops_serviceendpoint_workload_identity":           serviceendpoint.ResourceServiceEndpointWorkloadIdentity(),
+			"azuredevops_serviceendpoint_project_permissions":         serviceendpoint.ResourceServiceEndpointProjectPermissions(),
 			"azuredevops_servicehook_permissions":                     permissions.ResourceServiceHookPermissions(),
 			"azuredevops_servicehook_storage_queue_pipelines":         servicehook.ResourceServicehookStorageQueuePipelines(),
 			"azuredevops_servicehook_webhook_tfs":                     servicehook.ResourceServicehookWebhookTfs(),
@@ -356,6 +359,9 @@ func Provider() *schema.Provider {
 		},
 	}
 
+	for name, resource := range p.ResourcesMap {
+		p.ResourcesMap[name] = writeonly.Resource(resource)
+	}
 	p.ConfigureContextFunc = providerConfigure()
 
 	return p

@@ -5,12 +5,14 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 // ResourceServiceEndpointGcp schema and implementation for gcp service endpoint resource
@@ -126,15 +128,15 @@ func expandServiceEndpointGcp(d *schema.ResourceData) *serviceendpoint.ServiceEn
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"Issuer":     d.Get("client_email").(string),
-			"Audience":   d.Get("token_uri").(string),
-			"Scope":      d.Get("scope").(string),
-			"PrivateKey": d.Get("private_key").(string),
+			"Issuer":     writeonly.Get(d, "client_email").(string),
+			"Audience":   writeonly.Get(d, "token_uri").(string),
+			"Scope":      writeonly.Get(d, "scope").(string),
+			"PrivateKey": writeonly.Get(d, "private_key").(string),
 		},
 		Scheme: converter.String("JWT"),
 	}
 	serviceEndpoint.Data = &map[string]string{
-		"project": d.Get("gcp_project_id").(string),
+		"project": writeonly.Get(d, "gcp_project_id").(string),
 	}
 	serviceEndpoint.Type = converter.String("GoogleCloudServiceEndpoint")
 	serviceEndpoint.Url = converter.String("https://www.googleapis.com/")
@@ -145,7 +147,7 @@ func expandServiceEndpointGcp(d *schema.ResourceData) *serviceendpoint.ServiceEn
 func flattenServiceEndpointGcp(d *schema.ResourceData, serviceEndpoint *serviceendpoint.ServiceEndpoint) {
 	doBaseFlattening(d, serviceEndpoint)
 
-	d.Set("private_key", d.Get("private_key").(string))
+	d.Set("private_key", writeonly.Get(d, "private_key").(string))
 	d.Set("client_email", (*serviceEndpoint.Authorization.Parameters)["Issuer"])
 	d.Set("token_uri", (*serviceEndpoint.Authorization.Parameters)["Audience"])
 	d.Set("scope", (*serviceEndpoint.Authorization.Parameters)["Scope"])

@@ -6,13 +6,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointSSH() *schema.Resource {
@@ -129,18 +131,18 @@ func expandServiceEndpointSSH(d *schema.ResourceData) *serviceendpoint.ServiceEn
 	}
 	serviceEndpoint.Type = converter.String("ssh")
 	parameters := map[string]string{}
-	parameters["username"] = d.Get("username").(string)
-	if pwd, ok := d.GetOk("password"); ok {
+	parameters["username"] = writeonly.Get(d, "username").(string)
+	if pwd, ok := writeonly.GetOk(d, "password"); ok {
 		parameters["password"] = pwd.(string)
 	}
 	serviceEndpoint.Authorization.Parameters = &parameters
 
 	data := map[string]string{}
-	data["Host"] = d.Get("host").(string)
-	if port, ok := d.GetOk("port"); ok {
+	data["Host"] = writeonly.Get(d, "host").(string)
+	if port, ok := writeonly.GetOk(d, "port"); ok {
 		data["Port"] = strconv.Itoa(port.(int))
 	}
-	if privateKey, ok := d.GetOk("private_key"); ok {
+	if privateKey, ok := writeonly.GetOk(d, "private_key"); ok {
 		data["PrivateKey"] = privateKey.(string)
 	}
 	serviceEndpoint.Data = &data

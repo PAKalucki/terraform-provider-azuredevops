@@ -5,14 +5,16 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointDynamicsLifecycleServices() *schema.Resource {
@@ -124,17 +126,17 @@ func expandServiceEndpointDynamicsLifecycleServices(d *schema.ResourceData) *ser
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"clientid": d.Get("client_id").(string),
-			"username": d.Get("username").(string),
-			"password": d.Get("password").(string),
+			"clientid": writeonly.Get(d, "client_id").(string),
+			"username": writeonly.Get(d, "username").(string),
+			"password": writeonly.Get(d, "password").(string),
 		},
 		Scheme: converter.String("UsernamePassword"),
 	}
 	serviceEndpoint.Data = &map[string]string{
-		"apiurl": d.Get("lifecycle_services_api_endpoint").(string),
+		"apiurl": writeonly.Get(d, "lifecycle_services_api_endpoint").(string),
 	}
 	serviceEndpoint.Type = converter.String("lcsserviceendpoint")
-	serviceEndpoint.Url = converter.String(d.Get("authorization_endpoint").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "authorization_endpoint").(string))
 	return serviceEndpoint
 }
 

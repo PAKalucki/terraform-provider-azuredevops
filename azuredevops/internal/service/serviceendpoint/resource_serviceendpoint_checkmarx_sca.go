@@ -5,13 +5,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointCheckMarxSCA() *schema.Resource {
@@ -135,18 +137,18 @@ func expandServiceEndpointCheckMarxSCA(d *schema.ResourceData) *serviceendpoint.
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"username": d.Get("username").(string),
-			"password": d.Get("password").(string),
+			"username": writeonly.Get(d, "username").(string),
+			"password": writeonly.Get(d, "password").(string),
 		},
 		Scheme: converter.String("UsernamePassword"),
 	}
 	serviceEndpoint.Type = converter.String("SCA-Endpoint")
-	serviceEndpoint.Url = converter.String(d.Get("server_url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "server_url").(string))
 	serviceEndpoint.Data = &map[string]string{
-		"dependencyAccessControlURL": d.Get("access_control_url").(string),
-		"dependencyTenant":           d.Get("account").(string),
-		"dependencyWebAppURL":        d.Get("web_app_url").(string),
-		"teams":                      d.Get("team").(string),
+		"dependencyAccessControlURL": writeonly.Get(d, "access_control_url").(string),
+		"dependencyTenant":           writeonly.Get(d, "account").(string),
+		"dependencyWebAppURL":        writeonly.Get(d, "web_app_url").(string),
+		"teams":                      writeonly.Get(d, "team").(string),
 	}
 	return serviceEndpoint
 }

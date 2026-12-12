@@ -5,10 +5,10 @@ import (
 	"log"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	securityhelper "github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/permissions/utils"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	securityhelper "github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/service/permissions/utils"
 )
 
 // ResourceLibraryPermissions schema and implementation for variable group permission resource

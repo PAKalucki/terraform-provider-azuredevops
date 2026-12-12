@@ -5,13 +5,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 // ResourceServiceEndpointNpm schema and implementation for npm service endpoint resource
@@ -110,12 +112,12 @@ func expandServiceEndpointNpm(d *schema.ResourceData) *serviceendpoint.ServiceEn
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"apitoken": d.Get("access_token").(string),
+			"apitoken": writeonly.Get(d, "access_token").(string),
 		},
 		Scheme: converter.String("Token"),
 	}
 	serviceEndpoint.Type = converter.String("externalnpmregistry")
-	serviceEndpoint.Url = converter.String(d.Get("url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "url").(string))
 	return serviceEndpoint
 }
 
@@ -124,5 +126,5 @@ func flattenServiceEndpointNpm(d *schema.ResourceData, serviceEndpoint *servicee
 	doBaseFlattening(d, serviceEndpoint)
 
 	d.Set("url", *serviceEndpoint.Url)
-	d.Set("access_token", d.Get("access_token").(string))
+	d.Set("access_token", writeonly.Get(d, "access_token").(string))
 }

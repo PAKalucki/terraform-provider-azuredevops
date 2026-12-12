@@ -9,13 +9,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/servicehooks"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 )
 
 func ResourceServicehookWebhookTfs() *schema.Resource {
@@ -163,23 +165,23 @@ func expandServicehookWebhookTfs(d *schema.ResourceData) *servicehooks.Subscript
 
 	// Construct consumer inputs
 	consumerInputs := map[string]string{
-		"url":                    d.Get("url").(string),
-		"acceptUntrustedCerts":   strconv.FormatBool(d.Get("accept_untrusted_certs").(bool)),
-		"resourceDetailsToSend":  d.Get("resource_details_to_send").(string),
-		"messagesToSend":         d.Get("messages_to_send").(string),
-		"detailedMessagesToSend": d.Get("detailed_messages_to_send").(string),
+		"url":                    writeonly.Get(d, "url").(string),
+		"acceptUntrustedCerts":   strconv.FormatBool(writeonly.Get(d, "accept_untrusted_certs").(bool)),
+		"resourceDetailsToSend":  writeonly.Get(d, "resource_details_to_send").(string),
+		"messagesToSend":         writeonly.Get(d, "messages_to_send").(string),
+		"detailedMessagesToSend": writeonly.Get(d, "detailed_messages_to_send").(string),
 	}
 
 	// Add basic auth if provided
-	if username := d.Get("basic_auth_username").(string); username != "" {
+	if username := writeonly.Get(d, "basic_auth_username").(string); username != "" {
 		consumerInputs["basicAuthUsername"] = username
 	}
-	if password := d.Get("basic_auth_password").(string); password != "" {
+	if password := writeonly.Get(d, "basic_auth_password").(string); password != "" {
 		consumerInputs["basicAuthPassword"] = password
 	}
 
 	// Add HTTP headers if provided
-	if headersRaw, ok := d.GetOk("http_headers"); ok {
+	if headersRaw, ok := writeonly.GetOk(d, "http_headers"); ok {
 		headers := headersRaw.(map[string]interface{})
 		var headerString string
 		// Sort keys to ensure consistent ordering
@@ -207,7 +209,7 @@ func expandServicehookWebhookTfs(d *schema.ResourceData) *servicehooks.Subscript
 		EventType:        &eventType,
 		PublisherId:      converter.String("tfs"),
 		PublisherInputs:  &publisherInputs,
-		ResourceVersion:  converter.String(d.Get("resource_version").(string)),
+		ResourceVersion:  converter.String(writeonly.Get(d, "resource_version").(string)),
 	}
 }
 

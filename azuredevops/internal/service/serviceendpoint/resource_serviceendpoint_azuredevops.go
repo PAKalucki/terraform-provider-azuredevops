@@ -5,13 +5,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointAzureDevOps() *schema.Resource {
@@ -117,14 +119,14 @@ func expandServiceEndpointAzureDevOps(d *schema.ResourceData) *serviceendpoint.S
 	serviceEndpoint := doBaseExpansion(d)
 	serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 		Parameters: &map[string]string{
-			"apitoken": d.Get("personal_access_token").(string),
+			"apitoken": writeonly.Get(d, "personal_access_token").(string),
 		},
 		Scheme: converter.String("Token"),
 	}
 	serviceEndpoint.Type = converter.String("AZDOAPI")
-	serviceEndpoint.Url = converter.String(d.Get("org_url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "org_url").(string))
 	serviceEndpoint.Data = &map[string]string{
-		"releaseUrl": d.Get("release_api_url").(string),
+		"releaseUrl": writeonly.Get(d, "release_api_url").(string),
 	}
 	return serviceEndpoint
 }

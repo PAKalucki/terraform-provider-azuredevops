@@ -5,13 +5,15 @@ import (
 	"maps"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 func ResourceServiceEndpointCheckMarxOneService() *schema.Resource {
@@ -130,25 +132,25 @@ func resourceServiceEndpointCheckMarxOneServiceDelete(d *schema.ResourceData, m 
 func expandServiceEndpointCheckMarxOneService(d *schema.ResourceData) *serviceendpoint.ServiceEndpoint {
 	serviceEndpoint := doBaseExpansion(d)
 
-	if v, ok := d.GetOk("api_key"); ok {
+	if v, ok := writeonly.GetOk(d, "api_key"); ok {
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
 				"apitoken": v.(string),
 			},
 			Scheme: converter.String("Token"),
 		}
-	} else if _, ok := d.GetOk("client_id"); ok {
+	} else if _, ok := writeonly.GetOk(d, "client_id"); ok {
 		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
 			Parameters: &map[string]string{
-				"authURL":  d.Get("authorization_url").(string),
-				"username": d.Get("client_id").(string),
-				"password": d.Get("client_secret").(string),
+				"authURL":  writeonly.Get(d, "authorization_url").(string),
+				"username": writeonly.Get(d, "client_id").(string),
+				"password": writeonly.Get(d, "client_secret").(string),
 			},
 			Scheme: converter.String("UsernamePassword"),
 		}
 	}
 	serviceEndpoint.Type = converter.String("CheckmarxASTService")
-	serviceEndpoint.Url = converter.String(d.Get("server_url").(string))
+	serviceEndpoint.Url = converter.String(writeonly.Get(d, "server_url").(string))
 	return serviceEndpoint
 }
 

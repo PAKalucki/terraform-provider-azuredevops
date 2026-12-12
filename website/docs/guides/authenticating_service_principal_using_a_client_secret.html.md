@@ -30,7 +30,7 @@ The client secret may be provided as a string, or by a file on the filesystem wi
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=1"
     }
   }
@@ -55,7 +55,7 @@ resource "azuredevops_project" "project" {
 terraform {
   required_providers {
     azuredevops = {
-      source  = "microsoft/azuredevops"
+      source  = "pakalucki/azuredevops"
       version = ">=1"
     }
   }

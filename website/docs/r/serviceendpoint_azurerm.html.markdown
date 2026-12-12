@@ -242,7 +242,7 @@ The following arguments are supported:
 
 * `service_endpoint_authentication_scheme` - (Optional) Specifies the type of Azure Resource Manager Service Endpoint. Possible values are `WorkloadIdentityFederation`, `ManagedServiceIdentity` or `ServicePrincipal`. Defaults to `ServicePrincipal` for backwards compatibility.
 
-    ~> **NOTE:** The `WorkloadIdentityFederation` authentication scheme is currently in private preview. Your organisation must be part of the preview and the feature toggle must be turned on to use it. More details can be found [here](https://aka.ms/azdo-rm-workload-identity).
+    ~> **NOTE:** See the [Azure Resource Manager service connection guide](https://learn.microsoft.com/en-us/azure/devops/pipelines/library/connect-to-azure?view=azure-devops) for current workload identity federation requirements.
 
 * `azurerm_management_group_id` - (Optional) The Management group ID of the Azure targets.
 
@@ -319,3 +319,14 @@ Azure DevOps Azure Resource Manager Service Endpoint can be imported using **pro
 ```sh
 terraform import azuredevops_serviceendpoint_azurerm.example 00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000
 ```
+
+## Write-only secret inputs
+
+This fork supports Terraform 1.11+ write-only alternatives: `credentials.serviceprincipalcertificate_wo`, `credentials.serviceprincipalkey_wo`.
+
+For each `_wo` input, configure its positive `_wo_version` revision and increment
+it when rotating the secret. A required legacy secret can instead be supplied
+through its write-only alternative; do not set both. Write-only values are not
+exported as state attributes. Use ephemeral input variables to keep the input
+value out of saved plans. See the [complete guide](https://github.com/PAKalucki/terraform-provider-azuredevops/blob/main/docs/write-only-secrets.md)
+for variable collections, JSON credential maps, migration and examples.

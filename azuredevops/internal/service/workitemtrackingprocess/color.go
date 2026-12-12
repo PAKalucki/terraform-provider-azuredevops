@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 )
 
 func convertColorToApi(d *schema.ResourceData) *string {

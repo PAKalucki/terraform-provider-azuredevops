@@ -7,17 +7,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
+
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/suppress"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/forminput"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/serviceendpoint"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/client"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/suppress"
-	"github.com/microsoft/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 )
 
 // Cache to store validated service endpoint types
@@ -317,11 +319,11 @@ func resourceServiceEndpointGenericV2Create(ctx context.Context, d *schema.Resou
 	}
 
 	d.SetId(serviceEndpoint.Id.String())
-	if sharedProjectIDs, ok := d.GetOk("shared_project_ids"); ok {
+	if sharedProjectIDs, ok := writeonly.GetOk(d, "shared_project_ids"); ok {
 		projectIDsList := sharedProjectIDs.([]interface{})
 		if len(projectIDsList) > 0 {
-			name := d.Get("name").(string)
-			description := d.Get("description").(string)
+			name := writeonly.Get(d, "name").(string)
+			description := writeonly.Get(d, "description").(string)
 
 			// Build an array of project references
 			projectReferences := make([]serviceendpoint.ServiceEndpointProjectReference, 0, len(projectIDsList))
@@ -366,13 +368,13 @@ func getEndpointConfigFromResource(d *schema.ResourceData) (*EndpointConfig, err
 	}
 
 	// Get additional parameters
-	data, err := toStringMap(d.Get("parameters"), "parameters")
+	data, err := toStringMap(writeonly.Get(d, "parameters"), "parameters")
 	if err != nil {
 		return nil, err
 	}
 
 	return &EndpointConfig{
-		ServiceEndpointType: d.Get("type").(string),
+		ServiceEndpointType: writeonly.Get(d, "type").(string),
 		AuthType:            authScheme,
 		AuthData:            authParams,
 		Data:                data,
@@ -381,10 +383,10 @@ func getEndpointConfigFromResource(d *schema.ResourceData) (*EndpointConfig, err
 
 // createGenericV2ServiceEndpoint creates a service endpoint in Azure DevOps
 func createGenericV2ServiceEndpoint(ctx context.Context, d *schema.ResourceData, clients *client.AggregatedClient, config *EndpointConfig) (*serviceendpoint.ServiceEndpoint, error) {
-	name := d.Get("name").(string)
-	projectID := d.Get("project_id").(string)
-	description := d.Get("description").(string)
-	serverURL := d.Get("server_url").(string)
+	name := writeonly.Get(d, "name").(string)
+	projectID := writeonly.Get(d, "project_id").(string)
+	description := writeonly.Get(d, "description").(string)
+	serverURL := writeonly.Get(d, "server_url").(string)
 
 	// Generate the project reference
 	projectUUID, err := uuid.Parse(projectID)
@@ -435,7 +437,7 @@ func createGenericV2ServiceEndpoint(ctx context.Context, d *schema.ResourceData,
 func resourceServiceEndpointGenericV2Read(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	clients := m.(*client.AggregatedClient)
 	serviceEndpointID := d.Id()
-	projectID := d.Get("project_id").(string)
+	projectID := writeonly.Get(d, "project_id").(string)
 
 	if serviceEndpointID == "" {
 		return diag.FromErr(fmt.Errorf("service endpoint ID is required"))
@@ -523,7 +525,7 @@ func resourceServiceEndpointGenericV2Read(ctx context.Context, d *schema.Resourc
 	if serviceEndpoint.ServiceEndpointProjectReferences != nil {
 		for _, ref := range *serviceEndpoint.ServiceEndpointProjectReferences {
 			if ref.ProjectReference != nil && ref.ProjectReference.Id != nil &&
-				ref.ProjectReference.Id.String() != d.Get("project_id").(string) {
+				ref.ProjectReference.Id.String() != writeonly.Get(d, "project_id").(string) {
 				sharedProjectIDs = append(sharedProjectIDs, ref.ProjectReference.Id.String())
 			}
 		}
@@ -540,7 +542,7 @@ func resourceServiceEndpointGenericV2Read(ctx context.Context, d *schema.Resourc
 func resourceServiceEndpointGenericV2Update(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	clients := m.(*client.AggregatedClient)
 	serviceEndpointID := d.Id()
-	projectID := d.Get("project_id").(string)
+	projectID := writeonly.Get(d, "project_id").(string)
 
 	// Get current service endpoint to preserve any fields we're not updating
 	currentEndpoint, err := getServiceEndpointGenericV2(ctx, clients, serviceEndpointID, projectID)
@@ -569,8 +571,8 @@ func resourceServiceEndpointGenericV2Update(ctx context.Context, d *schema.Resou
 		projectIDsList := newSet.Difference(oldSet).List()
 
 		if len(projectIDsList) > 0 {
-			name := d.Get("name").(string)
-			description := d.Get("description").(string)
+			name := writeonly.Get(d, "name").(string)
+			description := writeonly.Get(d, "description").(string)
 
 			// Build an array of project references
 			projectReferences := make([]serviceendpoint.ServiceEndpointProjectReference, 0, len(projectIDsList))
@@ -631,19 +633,19 @@ func resourceServiceEndpointGenericV2Update(ctx context.Context, d *schema.Resou
 func updateServiceEndpointFromResourceData(d *schema.ResourceData, endpoint *serviceendpoint.ServiceEndpoint) (*serviceendpoint.ServiceEndpoint, error) {
 	// Update fields that have changed
 	if d.HasChange("name") {
-		endpoint.Name = converter.String(d.Get("name").(string))
+		endpoint.Name = converter.String(writeonly.Get(d, "name").(string))
 	}
 
 	if d.HasChange("description") {
-		endpoint.Description = converter.String(d.Get("description").(string))
+		endpoint.Description = converter.String(writeonly.Get(d, "description").(string))
 	}
 
 	if d.HasChange("server_url") {
-		endpoint.Url = converter.String(d.Get("server_url").(string))
+		endpoint.Url = converter.String(writeonly.Get(d, "server_url").(string))
 	}
 
 	// Handle authorization updates if any auth fields changed
-	if d.HasChange("authorization_scheme") || d.HasChange("authorization_parameters") {
+	if d.HasChange("authorization_scheme") || d.HasChange("authorization_parameters") || d.HasChange("authorization_parameters_wo_version") {
 		authScheme, authParams, err := getAuthorizationDetails(d)
 		if err != nil {
 			return nil, fmt.Errorf("error processing authorization details: %w", err)
@@ -656,7 +658,7 @@ func updateServiceEndpointFromResourceData(d *schema.ResourceData, endpoint *ser
 
 	// Handle data updates if changed
 	if d.HasChange("parameters") {
-		data, err := toStringMap(d.Get("parameters"), "parameters")
+		data, err := toStringMap(writeonly.Get(d, "parameters"), "parameters")
 		if err != nil {
 			return nil, err
 		}
@@ -670,8 +672,8 @@ func updateServiceEndpointFromResourceData(d *schema.ResourceData, endpoint *ser
 func resourceServiceEndpointGenericV2Delete(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	clients := m.(*client.AggregatedClient)
 	serviceEndpointID := d.Id()
-	projectID := d.Get("project_id").(string)
-	sharedProjectIDsRaw := d.Get("shared_project_ids")
+	projectID := writeonly.Get(d, "project_id").(string)
+	sharedProjectIDsRaw := writeonly.Get(d, "shared_project_ids")
 	var sharedProjectIDs []string
 	if sharedProjectIDsRaw != nil {
 		sharedProjectIDsList := sharedProjectIDsRaw.([]interface{})
@@ -723,12 +725,12 @@ func getAuthorizationDetailsRaw(schemeVal interface{}, paramsVal interface{}) (s
 
 // getAuthorizationDetails extracts auth scheme and params from ResourceData
 func getAuthorizationDetails(d *schema.ResourceData) (string, map[string]string, error) {
-	return getAuthorizationDetailsRaw(d.Get("authorization_scheme"), d.Get("authorization_parameters"))
+	return getAuthorizationDetailsRaw(writeonly.Get(d, "authorization_scheme"), writeonly.Get(d, "authorization_parameters"))
 }
 
 // getAuthorizationDetailsFromDiff extracts auth scheme and params from ResourceDiff
 func getAuthorizationDetailsFromDiff(d *schema.ResourceDiff) (string, map[string]string, error) {
-	return getAuthorizationDetailsRaw(d.Get("authorization_scheme"), d.Get("authorization_parameters"))
+	return getAuthorizationDetailsRaw(writeonly.Get(d, "authorization_scheme"), writeonly.Get(d, "authorization_parameters"))
 }
 
 // getServiceEndpointGenericV2 retrieves a service endpoint from Azure DevOps
@@ -793,13 +795,13 @@ func customizeServiceEndpointGenericV2Diff(ctx context.Context, d *schema.Resour
 		return nil
 	}
 
-	serviceEndpointType := d.Get("type").(string)
+	serviceEndpointType := writeonly.Get(d, "type").(string)
 	authScheme, authParams, err := getAuthorizationDetailsFromDiff(d)
 	if err != nil {
 		return err
 	}
 
-	data, err := toStringMap(d.Get("parameters"), "parameters")
+	data, err := toStringMap(writeonly.Get(d, "parameters"), "parameters")
 	if err != nil {
 		return err
 	}
