@@ -104,17 +104,23 @@ func resourceProjectFeaturesCreateUpdate(ctx context.Context, d *schema.Resource
 func resourceProjectFeaturesRead(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	clients := m.(*client.AggregatedClient)
 
-	projectID := d.Get("project_id").(string)
+	// On import only the resource ID is available. Discover all supported
+	// features once, then limit subsequent refreshes to the managed subset.
+	projectID := d.Id()
 	featureStates := d.Get("features").(map[string]interface{})
+	if len(featureStates) == 0 {
+		featureStates = *getDefaultProjectFeatureStates(nil)
+	}
 	currentFeatureStates, err := getConfiguredProjectFeatureStates(ctx, clients.FeatureManagementClient, &featureStates, projectID)
 	if err != nil {
 		return diag.FromErr(err)
 	}
-	if currentFeatureStates == nil {
-		d.SetId("")
-		return diag.FromErr(fmt.Errorf("failed to retrieve current feature states for project: %s", projectID))
+	if err := d.Set("project_id", projectID); err != nil {
+		return diag.FromErr(err)
 	}
-	d.Set("features", currentFeatureStates)
+	if err := d.Set("features", currentFeatureStates); err != nil {
+		return diag.FromErr(err)
+	}
 	return nil
 }
 
@@ -179,7 +185,7 @@ func updateProjectFeatureStates(ctx context.Context, fc featuremanagement.Client
 			ScopeValue: &projectID,
 		})
 		if nil != err {
-			return fmt.Errorf("Faild to update project features. Feature type: %s,  Error: %+v", f, err)
+			return fmt.Errorf("updating project feature %q for project %s: %w", k, projectID, err)
 		}
 	}
 	return nil
@@ -201,12 +207,18 @@ func getProjectFeatureStates(ctx context.Context, fc featuremanagement.Client, p
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("Get project features error, project: %s, error: %+v", projectID, err)
+		return nil, fmt.Errorf("reading features for project %s: %w", projectID, err)
+	}
+	if states == nil || states.FeatureStates == nil {
+		return nil, fmt.Errorf("missing feature states for project %s", projectID)
 	}
 
 	featureStates := make(map[ProjectFeatureType]featuremanagement.ContributedFeatureEnabledValue)
 	for k, v := range projectFeatureNameMap {
 		if state, ok := (*states.FeatureStates)[k]; ok {
+			if state.State == nil {
+				return nil, fmt.Errorf("missing state for project feature %q in project %s", v, projectID)
+			}
 			featureStates[v] = *state.State
 		}
 	}

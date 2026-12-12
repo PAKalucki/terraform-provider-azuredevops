@@ -152,7 +152,7 @@ func configureProjectPipelineGeneralSettings(clients *client.AggregatedClient, p
 	}
 
 	enforceJobAuthScopeForReleases := rawConfig["enforce_job_scope_for_release"]
-	if !statusBadgesArePrivate.IsNull() {
+	if !enforceJobAuthScopeForReleases.IsNull() {
 		settings.NewSettings.EnforceJobAuthScopeForReleases = converter.Bool(enforceJobAuthScopeForReleases.True())
 	}
 

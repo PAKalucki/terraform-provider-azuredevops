@@ -33,7 +33,7 @@ resource "azuredevops_project_features" "example-features" {
 
 The following arguments are supported:
 
-* `projectd_id` - (Required) The `id` of the project for which the project features will be managed.
+* `project_id` - (Required) The ID of the project whose features Terraform manages.
 
 * `features` - (Required) Defines the status (`enabled`, `disabled`) of the project features.  Valid features `boards`, `repositories`, `pipelines`, `testplans`, `artifacts`
 
@@ -55,7 +55,7 @@ No attributes are exported
 
 ## Relevant Links
 
-No official documentation available
+[Turn an Azure DevOps service on or off](https://learn.microsoft.com/en-us/azure/devops/organizations/settings/set-services?view=azure-devops)
 
 ## Timeouts
 
@@ -68,12 +68,14 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
  
 ## Import
 
-Azure DevOps feature settings can be imported using the project id, e.g.
+Import using the project ID. The initial import reads all supported features available in the project. After applying your configuration, Terraform tracks the keys in `features`.
 
 ```sh
-terraform import azuredevops_project_features.example 00000000-0000-0000-0000-000000000000
+terraform import azuredevops_project_features.example-features 00000000-0000-0000-0000-000000000000
 ```
 
 ## PAT Permissions Required
 
 - **Project & Team**: Read, Write, & Manage
+
+The identity behind the token also needs permission to change project services. If you receive an authorization error, check the identity's Project Administrators membership as well as the token scope.

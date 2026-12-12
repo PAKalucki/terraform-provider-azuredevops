@@ -41,6 +41,8 @@ The following arguments are supported:
 
 * `work_item_template` - (Optional) Specifies the work item template. Possible values are: `Agile`, `Basic`, `CMMI`, `Scrum` or a custom, pre-existing one. Defaults to `Agile`. An empty string will use the parent organization default.
 
+  ~> **Warning** Changing `work_item_template` forces project replacement. To keep the project, complete the process migration in Azure DevOps first, match the configuration to the migrated project and review a refreshed plan before applying.
+
 * `features` - (Optional) Defines the status (`enabled`, `disabled`) of the project features. Valid features are `boards`, `repositories`, `pipelines`, `testplans`, `artifacts`
 
   | Features     | Possible Values   |
