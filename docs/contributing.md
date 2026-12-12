@@ -44,10 +44,45 @@ results. Mock tests do not establish live API compatibility.
 
 ## Releases
 
-The release workflow packages tagged versions using `scripts/package-release.sh`.
-It requires the maintainer's own `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE` secrets.
-Register the corresponding public key in the Terraform Registry before publishing
-there. The workflow never reuses Microsoft's signing identity.
+The [release workflow](../.github/workflows/release.yml) follows the same
+GoReleaser and GPG-import pattern as `PAKalucki/terraform-provider-superset`.
+Pushing a semantic version tag such as `v0.1.0` runs the focused tests, imports
+the signing key and publishes a GitHub release with platform ZIPs, a Registry
+manifest, SHA256 checksums and a detached checksum signature.
+
+Configure these repository Actions secrets before pushing a release tag:
+
+- `GPG_PRIVATE_KEY`: the maintainer's ASCII-armored private signing key.
+- `PASSPHRASE`: that key's passphrase, using the same name as Superset.
+
+GitHub provides `GITHUB_TOKEN` automatically. Secrets from the Superset repository
+are not automatically available here and cannot be read back through GitHub's
+API. Add the key directly in this repository's Actions settings or with
+`gh secret set`; never commit it. The imported key's fingerprint selects the
+signer, so the workflow does not depend on a runner's default GPG key.
+
+Register the corresponding public key and `pakalucki/azuredevops` provider in the
+Terraform Registry. After onboarding, the Registry uses tagged GitHub releases
+to discover new versions; this workflow does not need a Registry API token.
+See the [Registry publishing requirements](https://developer.hashicorp.com/terraform/registry/providers/publishing).
+
+The [GoReleaser configuration](../.goreleaser.yml) builds Linux, macOS, Windows
+and FreeBSD targets. It embeds `version.ProviderVersion` and declares plugin
+protocol 5.0, matching this SDKv2 provider. Every ZIP contains the original
+license, fork notice and vendored dependency notices.
+
+On pull requests and pushes to `main`, the workflow validates the configuration
+and builds unsigned snapshot archives with publishing and signing disabled.
+These checks do not need signing credentials. To run the same checks locally
+with the GoReleaser version pinned in the workflow:
+
+```sh
+goreleaser check
+goreleaser release --snapshot --clean --skip=publish,sign --parallelism=2
+```
+
+Snapshots and generated dependency notices are ignored by Git. The previous
+custom packaging script has been replaced by GoReleaser.
 
 A release includes notices and links to matching vendored source. Publish a new
 version instead of replacing existing release binaries/checksums. Registry
