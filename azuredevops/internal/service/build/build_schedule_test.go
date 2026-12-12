@@ -95,6 +95,20 @@ func TestBuildScheduleRepeatedDay(t *testing.T) {
 	require.Equal(t, 4, DateToDays([]interface{}{"Wed", "Wed"}))
 }
 
+func TestBuildDefinitionRefreshVariableGroups(t *testing.T) {
+	d := scheduledBuildData(t, []interface{}{"Wed"}, "(UTC) Coordinated Universal Time", 8, 11)
+	d.SetId("42")
+	definition, project, err := expandBuildDefinition(d, nil)
+	require.NoError(t, err)
+	definition.VariableGroups = nil
+	require.NoError(t, flattenBuildDefinition(d, definition, project))
+	require.NotContains(t, d.State().Attributes, "variable_groups.#")
+
+	require.NoError(t, d.Set("variable_groups", []int{32}))
+	require.NoError(t, flattenBuildDefinition(d, definition, project))
+	require.Zero(t, d.Get("variable_groups").(*schema.Set).Len())
+}
+
 func TestBuildScheduleRegistration(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

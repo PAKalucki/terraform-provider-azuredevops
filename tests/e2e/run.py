@@ -52,18 +52,49 @@ def check_schema(schema):
     print(f"PASS fixture validation and {len(actual)} sensitive write-only fields")
 
 
+def expected_child_change(entry, resources):
+    # The group is read before its separately managed variable is created.
+    # Until the next apply records that refresh, only this addition is expected.
+    if entry["address"] != "azuredevops_variable_group.individual":
+        return False
+    change = entry["change"]
+    if change["actions"] != ["update"]:
+        return False
+    before, after = change["before"].copy(), change["after"].copy()
+    old, new = before.pop("variable"), after.pop("variable")
+    if (before != after or len(old) != 1 or len(new) != 2 or old[0] not in new
+            or old[0]["name"] != "anchor" or old[0]["value"] != "retained"):
+        return False
+    added = next((v for v in new if v["name"] == "individual_secret"), None)
+    if not added or not added["is_secret"] or added.get("value") or added.get("secret_value"):
+        return False
+    for resource in resources:
+        if resource["address"] == "azuredevops_variable_group_variable.test":
+            child = resource["change"]["after"]
+            return (child["name"] == added["name"] and child["variable_group_id"] == after["id"]
+                    and child["secret_value_wo_version"] == 1)
+    return False
+
+
 def check_plan(data, name, action=None, expected=()):
     # A refresh can report remote drift even if Terraform proposes no writes.
     # Keep before/after values and provider diagnostics out of CI logs.
     require(data.get("complete") is True and not data.get("errored") and not data.get("deferred_changes"),
             f"Incomplete plan in {name}")
-    changes = {r["address"]: r["change"]["actions"] for r in data.get("resource_changes", [])
+    resources = data.get("resource_changes", [])
+    changes = {r["address"]: r["change"]["actions"] for r in resources
                if r["mode"] == "managed" and r["change"]["actions"] != ["no-op"]}
     require(changes == {addr: [action] for addr in expected},
             f"Unexpected changes in {name} during {action or 'no-op'} {changes}")
     if action is None:
-        drift = [r["address"] for r in data.get("resource_drift", [])
-                 if r["change"]["actions"] != ["no-op"]]
+        drift = []
+        for entry in data.get("resource_drift", []):
+            if entry["change"]["actions"] == ["no-op"]:
+                continue
+            if name == "owner" and expected_child_change(entry, resources):
+                print("PASS parent group reflects the new masked child variable")
+                continue
+            drift.append(entry["address"])
         require(not drift, f"Unexpected refresh drift in {name} {drift}")
         outputs = [key for key, change in data.get("output_changes", {}).items()
                    if change["actions"] != ["no-op"]]

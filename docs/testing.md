@@ -97,9 +97,13 @@ proves an independent share survives removal. Both runs scan Terraform output,
 state, backups and decompressed plans for random test secrets.
 
 After each apply, the runner immediately creates a fresh plan with refresh
-enabled and the same inputs. A managed resource change, refresh drift,
-output change or incomplete plan fails the test. This includes the apply that
-repairs the deliberately removed share. After teardown, the runner verifies
+enabled and the same inputs. A managed resource change, unexpected refresh drift,
+output change or incomplete plan fails the test. The first refresh of the
+parent variable group may show the secret added by its separate child resource.
+The runner verifies the original variable is unchanged, the new value is
+masked and the child belongs to that group at its initial revision.
+The check also runs after repairing the deliberately removed share.
+After teardown, the runner verifies
 that a second destroy plan is empty and that no managed objects remain in state.
 
 Enable the daily 03:37 UTC run with the **repository** variable

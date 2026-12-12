@@ -716,7 +716,14 @@ func flattenBuildDefinition(d *schema.ResourceData, buildDefinition *build.Build
 		d.Set("agent_pool_name", *buildDefinition.Queue.Pool.Name)
 	}
 
-	d.Set("variable_groups", flattenVariableGroups(buildDefinition))
+	// Writing an empty set for an omitted argument causes null-to-empty
+	// refresh drift. Still clear any previously attached groups.
+	groups := flattenVariableGroups(buildDefinition)
+	if _, configured := d.GetOk("variable_groups"); configured || len(groups) > 0 {
+		if err := d.Set("variable_groups", groups); err != nil {
+			return fmt.Errorf("setting variable groups: %w", err)
+		}
+	}
 	d.Set(bdVariable, flattenBuildVariables(d, buildDefinition))
 
 	var schedules []interface{}

@@ -222,7 +222,11 @@ func Resource(r *schema.Resource) *schema.Resource {
 			parts := strings.Split(path, ".")
 			if len(parts) == 1 {
 				if fields[path].schema.Type == schema.TypeMap {
-					d.Set(path, map[string]interface{}{})
+					// Scrub any echoed values without turning an absent map into
+					// an empty one on the first refresh.
+					if len(d.Get(path).(map[string]interface{})) > 0 {
+						d.Set(path, map[string]interface{}{})
+					}
 				} else {
 					d.Set(path, nil)
 				}

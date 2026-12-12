@@ -43,6 +43,15 @@ func TestSecretReadDoesNotPopulateLegacyState(t *testing.T) {
 	}
 }
 
+func TestOmittedLegacyMapStaysAbsentOnRefresh(t *testing.T) {
+	r := Resource(&schema.Resource{Schema: map[string]*schema.Schema{
+		"parameters": {Type: schema.TypeMap, Optional: true, Sensitive: true, Elem: &schema.Schema{Type: schema.TypeString}},
+	}, Create: schema.Noop, Read: schema.Noop, Delete: schema.RemoveFromState})
+	d := dataWithRaw(t, r, map[string]interface{}{"parameters_wo_version": 1}, cty.NullVal(cty.EmptyObject))
+	require.NoError(t, r.Read(d, nil)) //nolint:staticcheck // Exercise the wrapped legacy read callback.
+	require.NotContains(t, d.State().Attributes, "parameters.%")
+}
+
 func TestNestedSecretsAndMapSecrets(t *testing.T) {
 	r := Resource(&schema.Resource{Schema: map[string]*schema.Schema{
 		"auth":       {Type: schema.TypeList, Optional: true, MaxItems: 1, Elem: &schema.Resource{Schema: map[string]*schema.Schema{"token": {Type: schema.TypeString, Required: true, Sensitive: true}}}},

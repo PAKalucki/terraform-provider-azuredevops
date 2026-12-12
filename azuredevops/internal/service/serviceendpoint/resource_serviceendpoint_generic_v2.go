@@ -530,9 +530,11 @@ func resourceServiceEndpointGenericV2Read(ctx context.Context, d *schema.Resourc
 			}
 		}
 	}
-	err = d.Set("shared_project_ids", sharedProjectIDs)
-	if err != nil {
-		return diag.FromErr(fmt.Errorf("error setting shared_project_ids: %w", err))
+	// Preserve an omitted list on refresh, but clear shares removed remotely.
+	if _, configured := d.GetOk("shared_project_ids"); configured || len(sharedProjectIDs) > 0 {
+		if err := d.Set("shared_project_ids", sharedProjectIDs); err != nil {
+			return diag.FromErr(fmt.Errorf("error setting shared_project_ids: %w", err))
+		}
 	}
 
 	return nil
