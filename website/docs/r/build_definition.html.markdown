@@ -493,11 +493,11 @@ The following arguments are supported:
 
 `schedules` block supports the following:
 
--> **Note:** Schedule pipeline will not use any schedules defined in the YAML file. To use schedules from the YAML file, delete all scheduled triggers.
+-> **Note:** Schedules configured here take precedence over schedules in the pipeline YAML. Remove all `schedules` blocks to use YAML schedules. Setting `ci_trigger.use_yaml` to `false` without an override leaves the schedule independent of CI.
 
 * `days_to_build`: (Required) When to build. Possible values are: `Mon`, `Tue`, `Wed`, `Thu`, `Fri`, `Sat`, `Sun`.
 
-* `schedule_only_with_changes`: (Optional) Schedule builds if the source or pipeline has changed. Defaults to `true`.
+* `schedule_only_with_changes`: (Optional) Schedule builds only when the source or pipeline has changed. Set this to `false` to schedule a build even when there are no changes. Defaults to `true`.
 
 * `start_hours`: (Optional) Build start hour. Possible values are: `0 ~ 23`. Defaults to `0`.
 
@@ -675,7 +675,7 @@ In addition to all arguments above, the following attributes are exported:
 
 A `schedules` block exports the following:
 
-* `schedule_job_id` - The ID of the schedule job 
+* `schedule_job_id` - The job ID assigned by Azure DevOps. Check the pipeline run history to verify that a scheduled run started.
 
 ## Remarks
 

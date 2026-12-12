@@ -685,6 +685,7 @@ func flattenBuildDefinition(d *schema.ResourceData, buildDefinition *build.Build
 	d.Set("variable_groups", flattenVariableGroups(buildDefinition))
 	d.Set(bdVariable, flattenBuildVariables(d, buildDefinition))
 
+	var schedules []interface{}
 	if buildDefinition.Triggers != nil {
 		triggers := flattenTriggers(buildDefinition.Triggers)
 
@@ -696,13 +697,16 @@ func flattenBuildDefinition(d *schema.ResourceData, buildDefinition *build.Build
 			d.Set("pull_request_trigger", triggers[build.DefinitionTriggerTypeValues.PullRequest])
 		}
 
-		if triggers[build.DefinitionTriggerTypeValues.Schedule] != nil {
-			d.Set("schedules", triggers[build.DefinitionTriggerTypeValues.Schedule])
-		}
+		schedules = triggers[build.DefinitionTriggerTypeValues.Schedule]
 
 		if triggers[build.DefinitionTriggerTypeValues.BuildCompletion] != nil {
 			d.Set("build_completion_trigger", triggers[build.DefinitionTriggerTypeValues.BuildCompletion])
 		}
+	}
+
+	// Refresh the list even when the last schedule was removed externally.
+	if err := d.Set("schedules", schedules); err != nil {
+		return fmt.Errorf("setting build schedules: %w", err)
 	}
 
 	if buildDefinition.Process != nil {
@@ -1042,8 +1046,9 @@ func flattenBuildCompletionTrigger(buildCompletionTrigger map[string]interface{}
 func flattenTriggers(m *[]interface{}) map[build.DefinitionTriggerType][]interface{} {
 	buildTriggers := map[build.DefinitionTriggerType][]interface{}{}
 	for _, ds := range *m {
-		trigger := ds.(map[string]interface{})
-		triggerType := trigger["triggerType"].(string)
+		// Older definitions can contain a null entry before the schedule.
+		trigger, _ := ds.(map[string]interface{})
+		triggerType, _ := trigger["triggerType"].(string)
 		if strings.EqualFold(triggerType, string(build.DefinitionTriggerTypeValues.ContinuousIntegration)) {
 			isYaml := false
 			if val, ok := trigger["settingsSourceType"]; ok {
@@ -1170,24 +1175,6 @@ func expandBuildDefinitionManualContinuousIntegrationTrigger(d map[string]interf
 	}
 }
 
-func expandBuildDefinitionManualContinuousIntegrationTriggerList(d []interface{}) []map[string]interface{} {
-	vs := make([]map[string]interface{}, 0, len(d))
-	for _, v := range d {
-		if val, ok := v.(map[string]interface{}); ok {
-			vs = append(vs, expandBuildDefinitionManualContinuousIntegrationTrigger(val))
-		}
-	}
-	return vs
-}
-
-func expandBuildDefinitionManualContinuousIntegrationTriggerListFirstOrNil(d []interface{}) map[string]interface{} {
-	d2 := expandBuildDefinitionManualContinuousIntegrationTriggerList(d)
-	if len(d2) != 1 {
-		return nil
-	}
-	return d2[0]
-}
-
 func expandBuildDefinitionTrigger(d map[string]interface{}, t build.DefinitionTriggerType, m interface{}, projectID string) (interface{}, error) {
 	switch t {
 	case build.DefinitionTriggerTypeValues.ContinuousIntegration:
@@ -1202,7 +1189,14 @@ func expandBuildDefinitionTrigger(d map[string]interface{}, t build.DefinitionTr
 				"settingsSourceType":           float64(2),
 			}, nil
 		}
-		return expandBuildDefinitionManualContinuousIntegrationTriggerListFirstOrNil(d["override"].([]interface{})), nil
+		override := d["override"].([]interface{})
+		if len(override) == 1 {
+			if manual, ok := override[0].(map[string]interface{}); ok {
+				return expandBuildDefinitionManualContinuousIntegrationTrigger(manual), nil
+			}
+		}
+		// Disabling YAML without an override leaves no CI trigger to send.
+		return nil, nil
 	case build.DefinitionTriggerTypeValues.PullRequest:
 		isYaml := d["use_yaml"].(bool)
 		commentRequired := d["comment_required"].(string)
@@ -1232,7 +1226,6 @@ func expandBuildDefinitionTrigger(d map[string]interface{}, t build.DefinitionTr
 			"startHours":              d["start_hours"],
 			"startMinutes":            d["start_minutes"],
 			"timeZoneId":              TimeZoneToID[d["time_zone"].(string)],
-			"scheduleJobId":           nil,
 		}
 		scheduleConfig["daysToBuild"] = DateToDays(d["days_to_build"].([]interface{}))
 		return scheduleConfig, nil
@@ -1266,7 +1259,9 @@ func expandBuildDefinitionTriggerList(d []interface{}, t build.DefinitionTrigger
 			if err != nil {
 				return nil, err
 			}
-			vs = append(vs, trigger)
+			if trigger != nil {
+				vs = append(vs, trigger)
+			}
 		}
 	}
 	return vs, nil

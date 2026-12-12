@@ -41,7 +41,7 @@ func DaysToDate(dayToBuild int) []string {
 func DateToDays(date []interface{}) int {
 	daysToBuild := 0
 	for _, day := range date {
-		daysToBuild += DaysToBuild[day.(string)]
+		daysToBuild |= DaysToBuild[day.(string)]
 	}
 	return daysToBuild
 }
