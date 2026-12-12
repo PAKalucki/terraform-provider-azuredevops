@@ -399,13 +399,17 @@ The following arguments are supported:
 
 * `name` - (Required) The name of the variable.
 
-* `value` - (Optional) The value of the variable.
+* `value` - (Optional) The plain value. Use only when `is_secret` is false or omitted.
 
-* `secret_value` - (Optional) The secret value of the variable. Used when `is_secret` set to `true`.
+* `secret_value` - (Optional) The secret value. Set `is_secret = true` and omit `value`. A new secret defaults to an empty string. Terraform stores this sensitive input in state. To keep the value out of state, use [`variable_wo`](#write-only-secret-inputs).
 
 * `is_secret` - (Optional) True if the variable is a secret. Defaults to `false`.
 
 * `allow_override` - (Optional) True if the variable can be overridden. Defaults to `true`.
+
+Terraform can hide the entire `variable` set in plan output because its schema includes the sensitive `secret_value` field. This also applies when all variables are plain. Azure Pipelines receives each variable's own `is_secret` flag.
+
+Azure DevOps masks secret values on read. When importing a definition, omit `secret_value` to preserve an existing secret or supply a replacement. To use a secret in a script, map the pipeline variable to the task's environment, for example with `env: { PIPELINE_SECRET: $(PipelineSecret) }`.
 
 ---
 
@@ -717,11 +721,6 @@ terraform import azuredevops_build_definition.example 00000000-0000-0000-0000-00
 
 ## Write-only secret inputs
 
-This fork supports Terraform 1.11+ write-only alternatives: `variable_wo.value_wo`.
+With Terraform 1.11 or later, use a separate `variable_wo` block for each write-only secret. Each name must be unique across both variable collections. The provider sends `value_wo` when adding the secret or changing its `value_wo_version`. The `allow_override` flag defaults to `false`.
 
-For each `_wo` input, configure its positive `_wo_version` revision and increment
-it when rotating the secret. A required legacy secret can instead be supplied
-through its write-only alternative; do not set both. Write-only values are not
-exported as state attributes. Use ephemeral input variables to keep the input
-value out of saved plans. See the [complete guide](https://github.com/PAKalucki/terraform-provider-azuredevops/blob/main/docs/write-only-secrets.md)
-for variable collections, JSON credential maps, migration and examples.
+Set `value_wo_version` to a positive integer and increment it when rotating the secret. Use an ephemeral input variable to keep its value out of saved plans. See the [complete guide](https://github.com/PAKalucki/terraform-provider-azuredevops/blob/main/docs/write-only-secrets.md) for examples and migration instructions.

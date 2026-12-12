@@ -18,6 +18,7 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/validate"
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -74,6 +75,13 @@ func ResourceBuildDefinition() *schema.Resource {
 	}
 
 	return &schema.Resource{
+		ValidateRawResourceConfigFuncs: []schema.ValidateRawResourceConfigFunc{
+			func(_ context.Context, req schema.ValidateResourceConfigFuncRequest, resp *schema.ValidateResourceConfigFuncResponse) {
+				if _, err := checkBuildVariableConfig(req.RawConfig); err != nil {
+					resp.Diagnostics = append(resp.Diagnostics, diag.FromErr(err)...)
+				}
+			},
+		},
 		CreateContext: resourceBuildDefinitionCreate,
 		ReadContext:   resourceBuildDefinitionRead,
 		UpdateContext: resourceBuildDefinitionUpdate,
@@ -822,6 +830,7 @@ func flattenBuildDefinitionJobs(input interface{}) ([]interface{}, error) {
 
 func flattenBuildVariables(d *schema.ResourceData, buildDefinition *build.BuildDefinition) interface{} {
 	if buildDefinition.Variables == nil {
+		writeonly.RefreshVariables(d, nil)
 		return nil
 	}
 	variables := make([]map[string]interface{}, 0, len(*buildDefinition.Variables))
@@ -833,21 +842,21 @@ func flattenBuildVariables(d *schema.ResourceData, buildDefinition *build.BuildD
 			remoteSecrets[varName] = converter.ToBool(varVal.IsSecret, false)
 			continue
 		}
-		var variable map[string]interface{}
-
 		isSecret := converter.ToBool(varVal.IsSecret, false)
-		variable = map[string]interface{}{
+		variable := map[string]interface{}{
 			bdVariableName:          varName,
-			bdVariableValue:         converter.ToString(varVal.Value, ""),
 			bdVariableIsSecret:      isSecret,
 			bdVariableAllowOverride: converter.ToBool(varVal.AllowOverride, false),
 		}
 
-		// read secret variable from state if exist
+		// Keep only the locally known secret. Always refresh the flags and
+		// never copy a masked or echoed API secret into the plain value.
 		if isSecret {
-			if stateVal := tfhelper.FindMapInSetWithGivenKeyValue(d, bdVariable, bdVariableName, varName); stateVal != nil {
-				variable = stateVal
+			if old := tfhelper.FindMapInSetWithGivenKeyValue(d, bdVariable, bdVariableName, varName); old != nil && old[bdVariableIsSecret] == true {
+				variable[bdSecretVariableValue] = old[bdSecretVariableValue]
 			}
+		} else {
+			variable[bdVariableValue] = converter.ToString(varVal.Value, "")
 		}
 		variables = append(variables, variable)
 	}
@@ -1278,7 +1287,46 @@ func expandVariableGroups(d *schema.ResourceData) *[]build.VariableGroup {
 	return &variableGroups
 }
 
+// The SDK defaults both string inputs to "". Check the raw config so omitted
+// inputs and explicitly configured values can be distinguished.
+func checkBuildVariableConfig(raw cty.Value) (map[string]bool, error) {
+	configured := map[string]bool{}
+	if raw.IsNull() || !raw.IsKnown() || !raw.Type().HasAttribute(bdVariable) {
+		return configured, nil
+	}
+	variables := raw.GetAttr(bdVariable)
+	if variables.IsNull() || !variables.IsKnown() {
+		return configured, nil
+	}
+	for it := variables.ElementIterator(); it.Next(); {
+		_, item := it.Element()
+		if item.IsNull() || !item.IsKnown() {
+			continue
+		}
+		flag := item.GetAttr(bdVariableIsSecret)
+		if !flag.IsKnown() {
+			continue
+		}
+		secret := !flag.IsNull() && flag.True()
+		plainValue, secretValue := item.GetAttr(bdVariableValue), item.GetAttr(bdSecretVariableValue)
+		if secret && plainValue.IsKnown() && !plainValue.IsNull() {
+			return nil, errors.New("variable with is_secret = true must use secret_value instead of value, or use a variable_wo block")
+		}
+		if !secret && secretValue.IsKnown() && !secretValue.IsNull() {
+			return nil, errors.New("variable with secret_value requires is_secret = true")
+		}
+		if name := item.GetAttr(bdVariableName); name.IsKnown() && !name.IsNull() {
+			configured[name.AsString()] = !secretValue.IsNull()
+		}
+	}
+	return configured, nil
+}
+
 func expandVariables(d *schema.ResourceData) (*map[string]build.BuildDefinitionVariable, error) {
+	configured, err := checkBuildVariableConfig(d.GetRawConfig())
+	if err != nil {
+		return nil, err
+	}
 	variables := d.Get(bdVariable)
 	if variables == nil {
 		return nil, nil
@@ -1289,6 +1337,16 @@ func expandVariables(d *schema.ResourceData) (*map[string]build.BuildDefinitionV
 		return nil, nil
 	}
 
+	oldSecrets := map[string]string{}
+	if d.Id() != "" {
+		prior, _ := d.GetChange(bdVariable)
+		for _, item := range prior.(*schema.Set).List() {
+			block := item.(map[string]interface{})
+			if block[bdVariableIsSecret] == true {
+				oldSecrets[block[bdVariableName].(string)] = block[bdSecretVariableValue].(string)
+			}
+		}
+	}
 	expandedVars := map[string]build.BuildDefinitionVariable{}
 	for _, variable := range variablesList {
 		varAsMap := variable.(map[string]interface{})
@@ -1302,7 +1360,13 @@ func expandVariables(d *schema.ResourceData) (*map[string]build.BuildDefinitionV
 		var val *string
 
 		if *isSecret {
-			val = converter.String(varAsMap[bdSecretVariableValue].(string))
+			// Preserve masked imports and unchanged secrets, including when
+			// allow_override changes. An explicit empty string can clear a value.
+			value := varAsMap[bdSecretVariableValue].(string)
+			old, exists := oldSecrets[varName]
+			if !exists || old != value && (value != "" || configured[varName]) {
+				val = converter.String(value)
+			}
 		} else {
 			val = converter.String(varAsMap[bdVariableValue].(string))
 		}
@@ -1317,11 +1381,25 @@ func expandVariables(d *schema.ResourceData) (*map[string]build.BuildDefinitionV
 	if err != nil {
 		return nil, err
 	}
+	previous, current := d.GetChange("variable_wo")
+	revisions := func(items interface{}) map[string]int {
+		versions := map[string]int{}
+		for _, item := range items.([]interface{}) {
+			block := item.(map[string]interface{})
+			versions[block["name"].(string)] = block["value_wo_version"].(int)
+		}
+		return versions
+	}
+	before, after := revisions(previous), revisions(current)
 	for _, variable := range woVariables {
 		if _, exists := expandedVars[variable.Name]; exists {
 			return nil, fmt.Errorf("variable %q is configured in both variable and variable_wo", variable.Name)
 		}
-		expandedVars[variable.Name] = build.BuildDefinitionVariable{Value: converter.String(variable.Value), IsSecret: converter.Bool(true), AllowOverride: converter.Bool(variable.AllowOverride)}
+		entry := build.BuildDefinitionVariable{IsSecret: converter.Bool(true), AllowOverride: converter.Bool(variable.AllowOverride)}
+		if d.Id() == "" || before[variable.Name] != after[variable.Name] {
+			entry.Value = converter.String(variable.Value)
+		}
+		expandedVars[variable.Name] = entry
 	}
 	return &expandedVars, nil
 }
