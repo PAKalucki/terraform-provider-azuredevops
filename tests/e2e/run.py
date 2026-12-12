@@ -195,8 +195,7 @@ class DevOps:
                 continue
             ident = int(item["id"])
             group = self.get(f"{path}/{ident}")
-            principal = self.get("_apis/connectionData")["authenticatedUser"]["id"]
-            require(group["name"] == item["name"] and group["createdBy"]["id"] == principal,
+            require(group["name"] == item["name"] and group["createdBy"]["id"] == self.identity,
                     "Refusing to remove a group with unexpected ownership")
             print("Recovering run-scoped group outside Terraform state", ident)
             result = subprocess.run(["az", "rest", "--resource", "499b84ac-1321-427f-aa17-267ca6975798",
@@ -234,6 +233,7 @@ def lifecycle(tmp, env):
     print("Run prefix", prefix)
     projects = os.environ["E2E_PROJECTS"]
     api = DevOps(env["AZDO_ORG_SERVICE_URL"], json.loads(projects), os.environ["E2E_REPOSITORY"])
+    api.identity = str(UUID(os.environ["E2E_IDENTITY"]))
     api.clean(prefix)
     draft = Terraform(tmp / "draft", HERE / "draft", env, [])
     draft.env.update(TF_VAR_org=api.org, TF_VAR_owner=api.projects["owner"])

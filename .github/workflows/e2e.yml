@@ -57,4 +57,5 @@ jobs:
           AZDO_ORG_SERVICE_URL: ${{ vars.AZDO_ORG_SERVICE_URL }}
           E2E_PROJECTS: ${{ vars.E2E_PROJECTS }}
           E2E_REPOSITORY: ${{ vars.E2E_REPOSITORY }}
+          E2E_IDENTITY: ${{ vars.E2E_IDENTITY }}
           E2E_CLEANUP_CHECK: ${{ inputs.cleanup_check || false }}

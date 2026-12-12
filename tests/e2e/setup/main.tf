@@ -69,3 +69,7 @@ output "projects" {
 output "repository" {
   value = azuredevops_git_repository.fixture.id
 }
+
+output "identity" {
+  value = azuredevops_service_principal_entitlement.ci.id
+}
