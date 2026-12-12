@@ -191,6 +191,12 @@ func validateServiceEndpoint(clients *client.AggregatedClient, endpoint *service
 	return err
 }
 
+func emptyServiceEndpoint(ep *serviceendpoint.ServiceEndpoint) bool {
+	// The details API returns HTTP 200 with JSON null after deletion. The SDK
+	// decodes that as an empty struct. A partially populated response is not absent.
+	return ep == nil || *ep == (serviceendpoint.ServiceEndpoint{})
+}
+
 func serviceEndpointGetArgs(d *schema.ResourceData) (*serviceendpoint.GetServiceEndpointDetailsArgs, error) {
 	var serviceEndpointID *uuid.UUID
 	parsedServiceEndpointID, err := uuid.Parse(d.Id())

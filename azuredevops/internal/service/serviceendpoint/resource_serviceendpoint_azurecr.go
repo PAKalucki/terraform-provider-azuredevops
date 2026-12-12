@@ -168,8 +168,16 @@ func resourceServiceEndpointAzureCRRead(d *schema.ResourceData, m interface{}) e
 		}
 		return fmt.Errorf("looking up service endpoint given ID (%v) and project ID (%v): %v", getArgs.EndpointId, getArgs.Project, err)
 	}
-	if serviceEndpoint == nil || serviceEndpoint.Id == nil {
-		return fmt.Errorf("unexpected nil service endpoint, ID: (%v), project ID: (%v)", getArgs.EndpointId, getArgs.Project)
+	if emptyServiceEndpoint(serviceEndpoint) {
+		d.SetId("")
+		return nil
+	}
+	auth := serviceEndpoint.Authorization
+	if serviceEndpoint.Id == nil || auth == nil || auth.Scheme == nil || auth.Parameters == nil {
+		return fmt.Errorf("incomplete Azure Container Registry service connection response for endpoint %v", getArgs.EndpointId)
+	}
+	if scope, ok := (*auth.Parameters)["scope"]; ok && len(strings.Split(scope, "/")) < 9 {
+		return fmt.Errorf("invalid registry scope for endpoint %v", getArgs.EndpointId)
 	}
 
 	if err = checkServiceConnection(serviceEndpoint); err != nil {

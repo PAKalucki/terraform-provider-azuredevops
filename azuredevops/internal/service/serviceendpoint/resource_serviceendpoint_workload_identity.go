@@ -241,7 +241,7 @@ func resourceServiceEndpointWorkloadIdentityRead(ctx context.Context, d *schema.
 		return diag.FromErr(err)
 	}
 	ep, err := clients.ServiceEndpointClient.GetServiceEndpointDetails(ctx, *args)
-	if utils.ResponseWasNotFound(err) || (err == nil && emptyWorkloadIdentityEndpoint(ep)) {
+	if utils.ResponseWasNotFound(err) || (err == nil && emptyServiceEndpoint(ep)) {
 		d.SetId("")
 		return nil
 	}
@@ -383,7 +383,7 @@ func resourceServiceEndpointWorkloadIdentityDelete(ctx context.Context, d *schem
 			Timeout: d.Timeout(schema.TimeoutDelete), MinTimeout: time.Second,
 			Refresh: func() (interface{}, string, error) {
 				ep, err := clients.ServiceEndpointClient.GetServiceEndpointDetails(ctx, *args)
-				if utils.ResponseWasNotFound(err) || (err == nil && emptyWorkloadIdentityEndpoint(ep)) {
+				if utils.ResponseWasNotFound(err) || (err == nil && emptyServiceEndpoint(ep)) {
 					return true, "Deleted", nil
 				}
 				return false, "Present", err
@@ -395,12 +395,6 @@ func resourceServiceEndpointWorkloadIdentityDelete(ctx context.Context, d *schem
 	}
 	d.SetId("")
 	return nil
-}
-
-func emptyWorkloadIdentityEndpoint(ep *serviceendpoint.ServiceEndpoint) bool {
-	// The details API returns HTTP 200 with JSON null after deletion. The SDK
-	// decodes that as an empty struct. A partially populated response is not absent.
-	return ep == nil || *ep == (serviceendpoint.ServiceEndpoint{})
 }
 
 func validateServiceEndpointWorkloadIdentity(ep *serviceendpoint.ServiceEndpoint) error {

@@ -84,7 +84,7 @@ func endpointSharesOwner(ctx context.Context, d *schema.ResourceData, clients *c
 		return nil, err
 	}
 	ep, err := clients.ServiceEndpointClient.GetServiceEndpointDetails(ctx, serviceendpoint.GetServiceEndpointDetailsArgs{Project: converter.String(d.Get("project_id").(string)), EndpointId: &id})
-	if utils.ResponseWasNotFound(err) || (err == nil && emptyWorkloadIdentityEndpoint(ep)) {
+	if utils.ResponseWasNotFound(err) || (err == nil && emptyServiceEndpoint(ep)) {
 		return nil, nil
 	}
 	if err != nil {
