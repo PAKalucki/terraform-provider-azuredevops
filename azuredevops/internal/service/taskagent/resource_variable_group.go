@@ -209,7 +209,7 @@ func resourceVariableGroupRead(d *schema.ResourceData, m interface{}) error {
 		}
 		return fmt.Errorf("Looking up variable group given ID (*%+v) and project ID (%+v): %+v", variableGroupID, projectID, err)
 	}
-	if variableGroup.Id == nil {
+	if variableGroup == nil || variableGroup.Id == nil {
 		d.SetId("")
 		return nil
 	}
@@ -490,6 +490,9 @@ func expandVariableGroupParameters(clients *client.AggregatedClient, d *schema.R
 
 // Convert AzDO data structure to internal Terraform data structure
 func flattenVariableGroup(d *schema.ResourceData, variableGroup *taskagent.VariableGroup, projectID *string) error {
+	if variableGroup == nil || variableGroup.Id == nil || variableGroup.Name == nil {
+		return fmt.Errorf("incomplete variable group response")
+	}
 	d.SetId(fmt.Sprintf("%d", *variableGroup.Id))
 	d.Set("name", *variableGroup.Name)
 	d.Set("description", converter.ToString(variableGroup.Description, ""))
@@ -527,6 +530,9 @@ func isKeyVaultVariableGroupType(variableGrouptype *string) bool {
 //
 //	variables marked as secret will need to be pulled from the state itself
 func flattenVariables(d *schema.ResourceData, variableGroup *taskagent.VariableGroup) (interface{}, error) {
+	if variableGroup.Variables == nil {
+		return nil, fmt.Errorf("Azure DevOps omitted variables from the variable group response")
+	}
 	variables := make([]map[string]interface{}, 0, len(*variableGroup.Variables))
 	woNames := writeonly.VariableNames(d)
 	remoteSecrets := map[string]bool{}
@@ -618,16 +624,22 @@ func flattenKeyVault(d *schema.ResourceData, variableGroup *taskagent.VariableGr
 		return nil, fmt.Errorf("Unable to unmarshal provider data (%+v): %+v", providerData, err)
 	}
 
+	if providerData.ServiceEndpointId == nil || providerData.Vault == nil || *providerData.Vault == "" {
+		return nil, fmt.Errorf("Azure Key Vault variable group requires a vault name and service endpoint ID")
+	}
+
 	keyVault := []map[string]interface{}{{
 		"name":                providerData.Vault,
 		"service_endpoint_id": providerData.ServiceEndpointId.String(),
-		"search_depth":        defaultKeyVaultSearchDepth,
 	}}
 
-	keyVaultRaw := d.Get("key_vault").([]interface{})
-	if len(keyVaultRaw) == 1 {
-		kvConfigures := keyVaultRaw[0].(map[string]interface{})
-		keyVault[0]["search_depth"] = kvConfigures["search_depth"].(int)
+	// Search depth is local resource configuration. The data source shares
+	// this flattener but has no such field, and imports start without a block.
+	if depth, ok := d.Get("key_vault.0.search_depth").(int); ok {
+		if d.Get("key_vault.#").(int) == 0 {
+			depth = defaultKeyVaultSearchDepth
+		}
+		keyVault[0]["search_depth"] = depth
 	}
 
 	return keyVault, nil
@@ -758,20 +770,31 @@ func searchAzureKVSecrets(clients *client.AggregatedClient, projectID, kvName, s
 }
 
 func parseKVSecretResp(azKVSecrets *serviceendpoint.ServiceEndpointRequestResult) (*KeyVaultSecretResult, string, error) {
-	if azKVSecrets != nil && *azKVSecrets.StatusCode == "ok" {
-		var kvSecrets KeyVaultSecretResult
-		secretJson := azKVSecrets.Result.([]interface{})[0].(string)
-		if err := json.Unmarshal([]byte(secretJson), &kvSecrets); err != nil {
-			return nil, "", fmt.Errorf("Failed to parse the Azure Key value secrets. Service response: %s . %+v ", secretJson, err)
-		}
-
-		token, err := getSkipToken(kvSecrets.NextLink)
-		if err != nil {
-			return nil, "", fmt.Errorf("falied to get skip token, error: %+v", err)
-		}
-		return &kvSecrets, token, nil
+	if azKVSecrets == nil || azKVSecrets.StatusCode == nil {
+		return nil, "", fmt.Errorf("missing Azure Key Vault proxy response status")
 	}
-	return nil, "", fmt.Errorf("Failed to get the Azure Key value. Error: ( code: %s, messge: %s )", *azKVSecrets.StatusCode, *azKVSecrets.ErrorMessage)
+	if !strings.EqualFold(*azKVSecrets.StatusCode, "ok") {
+		return nil, "", fmt.Errorf("Azure Key Vault proxy request failed (%s): %s", *azKVSecrets.StatusCode, converter.ToString(azKVSecrets.ErrorMessage, "no error message"))
+	}
+	result, ok := azKVSecrets.Result.([]interface{})
+	if !ok || len(result) == 0 {
+		return nil, "", fmt.Errorf("missing Azure Key Vault proxy result")
+	}
+	payload, ok := result[0].(string)
+	var secrets KeyVaultSecretResult
+	if !ok || json.Unmarshal([]byte(payload), &secrets) != nil || secrets.Value == nil {
+		return nil, "", fmt.Errorf("invalid Azure Key Vault secret list")
+	}
+	for _, secret := range *secrets.Value {
+		if secret.ID == nil || getSecretName(*secret.ID) == "" || secret.Enabled == nil {
+			return nil, "", fmt.Errorf("incomplete Azure Key Vault secret metadata")
+		}
+	}
+	token, err := getSkipToken(secrets.NextLink)
+	if err != nil {
+		return nil, "", fmt.Errorf("invalid Azure Key Vault continuation link")
+	}
+	return &secrets, token, nil
 }
 
 func getKVSecretServiceEndpointProxy(clients *client.AggregatedClient, kvName string, projectID string, serviceEndpointID string, token string) (*serviceendpoint.ServiceEndpointRequestResult, error) {

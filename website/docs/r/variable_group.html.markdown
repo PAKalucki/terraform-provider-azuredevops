@@ -46,6 +46,8 @@ resource "azuredevops_variable_group" "example" {
 
 ### Link to AzureRM Key Vault
 
+Azure DevOps lists secrets through the specified service connection. The provider passes the vault name and connection ID to Azure DevOps, which determines the cloud and performs token exchange. If Azure DevOps reports an OIDC token generation failure, check the calling identity's access to the connection and verify federation in Azure DevOps before troubleshooting secret names.
+
 ```hcl
 resource "azuredevops_project" "example" {
   name               = "Example Project"
