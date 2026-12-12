@@ -19,7 +19,8 @@ See the [migration guide](docs/fork-migration.md) before switching an existing s
 - [Data sources](website/docs/d/)
 - [Write-only secrets and supported inputs](docs/write-only-secrets.md)
 - [Sharing service connections](website/docs/r/serviceendpoint_project_permissions.html.markdown)
-- [Contributing and testing](docs/contributing.md)
+- [Contributing](docs/contributing.md) and [automated testing](docs/testing.md)
+- [Work tracker and upstream defect verification](https://github.com/PAKalucki/terraform-provider-azuredevops/issues/1)
 - [Acceptance results and test limits](docs/acceptance-2026-12-12.md)
 - [Release history](CHANGELOG.md)
 

@@ -8,7 +8,8 @@ that must not create remote resources.
 ```sh
 make build
 make test
-make test-workload-identity
+make coverage
+python3 tests/e2e/run.py
 make terrafmt-check
 make lint
 ```
@@ -24,9 +25,90 @@ Many inherited tests use build tags. To select a resource, pass its tag to Go:
 go test -tags resource_serviceendpoint_workload_identity ./...
 ```
 
-The `all` tag enables older upstream tests, including known failures and compile
-errors. See the [baseline comparison](acceptance-2026-12-12.md). Passing the
-default and focused suites does not mean the entire inherited suite passes.
+Both `make test` and `make coverage` use the `all` tag with live tests skipped.
+Coverage includes production packages under `azuredevops/`, excluding test
+helpers, acceptance tests and website generation. GitHub Actions posts a summary
+and retains only the merged profile for seven days. Inspect the profile locally
+with `go tool cover -html=bin/provider.cover`. The [historical baseline](acceptance-2026-12-12.md)
+predates the tagged test repairs.
+
+With Terraform 1.11+ and Python 3.10+, the offline runner validates both the
+[standalone example](../examples/fork-acceptance) and the [CI fixtures](../tests/e2e).
+It loads the binary in `bin/` through a temporary development override and
+checks the [write-only inventory](write-only-secrets.md) against the plugin schema.
+Run `make build` first. The runner needs no cloud credentials or Registry install.
+
+## Automated live tests
+
+The [E2E workflow](../.github/workflows/e2e.yml) runs only on the fork's
+`main` branch. The live job requests an OIDC token for a user-assigned managed
+identity. Pull requests cannot trigger the live job. The provider requests its
+own GitHub token. The Azure CLI signs in separately with the same identity for
+readback and recovery. No PAT, client secret, Azure role or subscription login
+is required for the job.
+
+### One-time setup
+
+1. Create a GitHub environment named `azdo-e2e` with a deployment policy permitting
+   only the branch `main`. Check the repository's OIDC subject settings with
+   `gh api repos/OWNER/REPOSITORY/actions/oidc/customization/sub`.
+2. Configure [federation on a dedicated user-assigned identity](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-create-trust-user-assigned-managed-identity).
+   Use issuer `https://token.actions.githubusercontent.com`, audience
+   `api://AzureADTokenExchange` and the repository's exact
+   [subject prefix](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
+   followed by `:environment:azdo-e2e`. Include immutable IDs when enabled.
+3. Check that the isolated Azure DevOps organization has a free Basic seat.
+   As its owner, copy [setup/main.tf](../tests/e2e/setup/main.tf) into a
+   private directory outside the checkout. Use the [development override](contributing.md)
+   and CLI authentication. Set `AZDO_ORG_SERVICE_URL` to the dedicated organization
+   and `TF_VAR_principal_id` to the managed identity's **principal** ID. Review
+   `terraform plan -out=setup.plan`, then `terraform apply setup.plan`.
+   Keep the state private for maintenance and teardown. This creates a Basic
+   entitlement, three private projects, project memberships and a repository
+   with an inert pipeline file. Never run this bootstrap as part of the CI job.
+4. Set the following GitHub environment variables. The workflow consumes no
+   Azure secrets.
+
+| Variable | Value |
+| --- | --- |
+| `ARM_CLIENT_ID` | Managed identity client ID |
+| `ARM_TENANT_ID` | Directory tenant ID |
+| `AZDO_ORG_SERVICE_URL` | Organization URL without a trailing slash |
+| `E2E_PROJECTS` | Output of `terraform output -json projects` |
+| `E2E_REPOSITORY` | Output of `terraform output -raw repository` |
+| `E2E_IDENTITY` | Azure DevOps entitlement ID from `terraform output -raw identity` |
+
+### Operation and cleanup
+
+Run both commands from a trusted checkout. The workflow serializes live runs.
+
+```sh
+gh workflow run e2e.yml --ref main -f cleanup_check=true
+gh workflow run e2e.yml --ref main -f cleanup_check=false
+```
+
+The first run detaches one disposable variable group from state to exercise
+recovery. The normal run checks an empty plan, changes the ephemeral input
+without changing its revision, then rotates five write-only inputs in place.
+It checks remote masking, the disabled pipeline and zero builds, imports a share
+in isolated state, removes it to induce drift, restores and renames it, then
+proves an independent share survives removal. Both runs scan Terraform output,
+state, backups and decompressed plans for random test secrets.
+
+Enable the daily 03:37 UTC run with the **repository** variable
+`E2E_NIGHTLY=true` after both runs pass. Delete the variable to disable it.
+Runs remove shares before the owning endpoint and verify remote inventory.
+Only a group with the exact run name and expected creator qualifies for fallback
+removal. After runner loss, inspect the owner project for the exact
+`tf-e2e-RUN_ID-ATTEMPT-` prefix and match IDs with the run log. Check target
+references first, remove just the run's shares, then its endpoints, disabled
+definition and groups. Verify the three projects and fixture repository remain.
+Never upload plans, state or debug logs.
+
+The native workload identity service endpoint examples are plan-only in CI.
+Azure DevOps manages those endpoints' federated credentials and app-only
+deletion has failed in prior testing. Keep their live lifecycle supervised with
+a delegated cleanup path. GitHub OIDC login alone does not test pipeline login.
 
 ## Acceptance tests
 
@@ -36,15 +118,15 @@ the test explicitly. Read its prerequisites and cleanup behavior first.
 Authentication requirements vary by test; see the
 [provider authentication documentation](../website/docs/index.html.markdown).
 
-For example, the workload-identity application test requires the variables
+For example, the managed identity acceptance test requires the variables
 listed in [its source](../azuredevops/internal/acceptancetests/resource_serviceendpoint_workload_identity_test.go),
-an existing app registration and permissions to configure its federated
+an existing user-assigned managed identity and permissions to configure its federated
 credential. After configuring those prerequisites:
 
 ```sh
 make testacc \
   TESTTAGS=resource_serviceendpoint_workload_identity \
-  TESTARGS='-run ^TestAccServiceEndpointWorkloadIdentity_application$$ -count=1'
+  TESTARGS='-run ^TestAccServiceEndpointWorkloadIdentity_managedIdentity$$ -count=1'
 ```
 
 The doubled `$` passes a literal regex end anchor through Make.

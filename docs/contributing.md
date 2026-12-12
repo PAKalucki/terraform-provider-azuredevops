@@ -13,15 +13,16 @@ tests. Use writable Go caches in restricted environments.
 ```sh
 make build
 make test
-make test-workload-identity
+make coverage
+python3 tests/e2e/run.py
 make terrafmt-check
 ```
 
 Run `golangci-lint run ./...` with the version pinned in CI.
-The `all` build tag enables older upstream unit tests, some of which currently
-fail or no longer compile on unchanged upstream. See the [acceptance evidence](acceptance-2026-12-12.md)
-for baseline comparison; the focused command above exercises the new resource.
-Live tests additionally require `TF_ACC=1`; leave it unset for ordinary checks.
+Both unit targets enable all build tags and skip test names beginning with
+`TestAcc`. Keep `TF_ACC` unset. Python 3 and Terraform 1.11+ are needed for
+the offline fixture checks. See the [tracking issue](https://github.com/PAKalucki/terraform-provider-azuredevops/issues/1)
+for independent work items and their verification criteria.
 See [testing](testing.md) for focused acceptance commands and mock generation,
 and [debugging](debugging.md) for the provider's debugger mode.
 
@@ -45,7 +46,7 @@ results. Mock tests do not establish live API compatibility.
 ## Releases
 
 The [release workflow](../.github/workflows/release.yml) uses GoReleaser and GPG.
-Pushing a semantic version tag such as `v2.0.1` runs the focused tests, imports
+Pushing a semantic version tag such as `v2.0.1` runs the full tagged unit suite, imports
 the signing key and publishes a GitHub release with platform ZIPs, a Registry
 manifest, SHA256 checksums and a detached checksum signature.
 
@@ -71,6 +72,8 @@ license, fork notice and vendored dependency notices.
 
 On pull requests and pushes to `main`, the workflow validates the configuration
 and builds unsigned snapshot archives with publishing and signing disabled.
+Terraform loads the Linux AMD64 provider from the ZIP and validates the same
+fixtures and sensitive write-only schema as the unit job.
 These checks do not need signing credentials. To run the same checks locally
 with the GoReleaser version pinned in the workflow:
 
