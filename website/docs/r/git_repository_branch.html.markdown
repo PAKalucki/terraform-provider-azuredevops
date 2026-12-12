@@ -73,8 +73,14 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 ## Import
 
-Azure DevOps Git Repository Branch can be imported using the `repository ID:branchName`.
+Import the repository first if Terraform will manage both resources. Import each
+branch using `<repository_id>:<short_branch_name>`. Keep slashes within the branch
+name and omit the `refs/heads/` prefix.
+
+Configure `repository_id` and `name` for an existing branch. Terraform cannot infer
+its original `ref_branch`, `ref_tag`, or `ref_commit_id`. Setting any of these
+creation arguments after import plans a replacement.
 
 ```sh
-terraform import azuredevops_git_repository_branch.example "00000000-0000-0000-0000-000000000000:main"
+terraform import azuredevops_git_repository_branch.example "00000000-0000-0000-0000-000000000000:feature/api"
 ```

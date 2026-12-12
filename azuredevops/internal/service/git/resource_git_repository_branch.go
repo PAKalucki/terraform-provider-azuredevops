@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -112,7 +111,7 @@ func resourceGitRepositoryBranchCreate(ctx context.Context, d *schema.ResourceDa
 			return diag.FromErr(fmt.Errorf("Getting refs matching %q: %w", filter, err))
 		}
 
-		if len(gotRefs.Value) == 0 {
+		if gotRefs == nil || len(gotRefs.Value) == 0 {
 			return diag.FromErr(fmt.Errorf("No refs found that match ref %q.", rs))
 		}
 
@@ -174,8 +173,8 @@ func resourceGitRepositoryBranchRead(ctx context.Context, d *schema.ResourceData
 		}
 		var branchErr azuredevops.WrappedError
 		if errors.As(err, &branchErr) {
-			regx := regexp.MustCompile(fmt.Sprintf("Branch \"%[1]s\" does not exist in the %[2]s repository.", branchName, repoId))
-			if branchErr.Message != nil && regx.MatchString(*branchErr.Message) {
+			missing := fmt.Sprintf("Branch \"%s\" does not exist in the %s repository.", branchName, repoId)
+			if branchErr.Message != nil && strings.Contains(*branchErr.Message, missing) {
 				d.SetId("")
 				return nil
 			}
@@ -183,6 +182,9 @@ func resourceGitRepositoryBranchRead(ctx context.Context, d *schema.ResourceData
 		return diag.FromErr(fmt.Errorf("Reading branch %q: %w", branchName, err))
 	}
 
+	if !hasBranchCommit(gotBranch) {
+		return diag.Errorf("Reading branch %q returned no commit ID", branchName)
+	}
 	d.Set("name", branchName)
 	d.Set("repository_id", repoId)
 	d.Set("last_commit_id", *gotBranch.Commit.CommitId)
@@ -209,6 +211,9 @@ func resourceGitRepositoryBranchDelete(ctx context.Context, d *schema.ResourceDa
 	if err != nil {
 		return diag.FromErr(fmt.Errorf("Getting latest commit of %q: %w", branchName, err))
 	}
+	if !hasBranchCommit(gotBranch) {
+		return diag.Errorf("Reading branch %q returned no commit ID", branchName)
+	}
 
 	if err := updateRefs(clients, git.UpdateRefsArgs{
 		RefUpdates: &[]git.GitRefUpdate{{
@@ -224,13 +229,23 @@ func resourceGitRepositoryBranchDelete(ctx context.Context, d *schema.ResourceDa
 	return nil
 }
 
+func hasBranchCommit(branch *git.GitBranchStats) bool {
+	return branch != nil && branch.Commit != nil && converter.ToString(branch.Commit.CommitId, "") != ""
+}
+
 func updateRefs(clients *client.AggregatedClient, args git.UpdateRefsArgs) error {
 	updateRefResults, err := clients.GitReposClient.UpdateRefs(clients.Ctx, args)
 	if err != nil {
 		return fmt.Errorf("Updating refs: %w", err)
 	}
 
+	if updateRefResults == nil || len(*updateRefResults) == 0 {
+		return fmt.Errorf("updating refs returned no results")
+	}
 	for _, refUpdate := range *updateRefResults {
+		if refUpdate.Success == nil || (!*refUpdate.Success && refUpdate.UpdateStatus == nil) {
+			return fmt.Errorf("updating refs returned an incomplete result")
+		}
 		if !*refUpdate.Success {
 			return fmt.Errorf("Update refs failed. Update Status: %s", *refUpdate.UpdateStatus)
 		}

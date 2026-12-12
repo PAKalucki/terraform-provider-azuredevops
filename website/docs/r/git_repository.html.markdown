@@ -64,7 +64,35 @@ resource "azuredevops_git_repository" "example" {
 }
 ```
 
-### Configure existing Git repository imported into Terraform state
+### Initialize the empty repository created with a project
+
+Azure DevOps creates a Git repository with the project name. After the project exists,
+add this resource and import that repository before applying. Creating another repository
+with the same name will fail.
+
+```hcl
+resource "azuredevops_git_repository" "initial" {
+  project_id     = azuredevops_project.example.id
+  name           = azuredevops_project.example.name
+  default_branch = "refs/heads/main"
+
+  initialization {
+    init_type = "Clean"
+  }
+}
+```
+
+```sh
+terraform import azuredevops_git_repository.initial "Example Project/Example Project"
+terraform plan
+```
+
+Check that the plan updates the imported repository in place. Leave `initialization`
+out of `ignore_changes` for this first apply. If the repository has no default branch
+and its size is zero or absent, `Clean` creates the first commit with a README on
+`refs/heads/main`. You can then manage files on that branch.
+
+### Configure an existing populated Git repository imported into Terraform state
 
 ```hcl
 resource "azuredevops_project" "example" {
@@ -237,7 +265,7 @@ The following arguments are supported:
 
 ---
 
-* `parent_repository_id` - (Optional) The ID of a Git project from which a fork is to be created.
+* `parent_repository_id` - (Optional) The source repository ID. Required for `Fork`. For compatibility, `Uninitialized` with a parent also creates a fork. Omit the parent for `Clean`, `Import`, or an empty repository. This setting only applies during creation. It cannot turn an existing repository into a fork or change its parent. Check `is_fork` on repositories created with older provider versions.
 
 * `disabled` - (Optional) The ability to disable or enable the repository. Defaults to `false`.
 
@@ -245,7 +273,7 @@ The following arguments are supported:
 
 A `initialization` - block supports the following:
 
-* `init_type` - (Required) The type of repository to create. Valid values: `Uninitialized`, `Clean` or `Import`.
+* `init_type` - (Required) The type of repository to create. Valid values are `Uninitialized`, `Clean`, `Fork` and `Import`.
 
 * `source_type` - (Optional) Type of the source repository. Used if the `init_type` is `Import`. Valid values: `Git`.
 

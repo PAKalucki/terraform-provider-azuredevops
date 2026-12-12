@@ -196,6 +196,12 @@ func ResourceGitRepository() *schema.Resource {
 			},
 		},
 		CustomizeDiff: func(ctx context.Context, d *schema.ResourceDiff, meta interface{}) error {
+			initType, configured := d.GetOk("initialization.0.init_type")
+			if configured && d.NewValueKnown("initialization.0.init_type") && d.NewValueKnown("parent_repository_id") {
+				if _, err := repositoryInitType(initType.(string), d.Get("parent_repository_id").(string)); err != nil {
+					return err
+				}
+			}
 			initDataOld, initDataNew := d.GetChange("initialization")
 			if len(initDataOld.([]interface{})) != 0 {
 				initOldConfig := initDataOld.([]interface{})[0].(map[string]interface{})
@@ -233,6 +239,23 @@ func ResourceGitRepository() *schema.Resource {
 	}
 }
 
+// Older configurations used Uninitialized with a parent to request a fork.
+// Resolve this for creation without rewriting the configured value in state.
+func repositoryInitType(initType, parentID string) (string, error) {
+	if parentID == "" {
+		if initType == string(RepoInitTypeValues.Fork) {
+			return "", fmt.Errorf("parent_repository_id is required when initialization.init_type is Fork")
+		}
+		return initType, nil
+	}
+	switch RepoInitType(initType) {
+	case RepoInitTypeValues.Fork, RepoInitTypeValues.Uninitialized:
+		return string(RepoInitTypeValues.Fork), nil
+	default:
+		return "", fmt.Errorf("parent_repository_id cannot be used with initialization.init_type %q", initType)
+	}
+}
+
 func resourceGitRepositoryCreate(d *schema.ResourceData, m interface{}) error {
 	clients := m.(*client.AggregatedClient)
 	repo, initialization, projectID, err := expandGitRepository(d)
@@ -241,10 +264,16 @@ func resourceGitRepositoryCreate(d *schema.ResourceData, m interface{}) error {
 			d.Get("project_id").(string), d.Get("name").(string), err)
 	}
 
-	if _, ok := d.GetOk("default_branch"); ok {
-		if strings.EqualFold(initialization.initType, string(RepoInitTypeValues.Uninitialized)) {
-			return fmt.Errorf("Repository 'initialization.init_type = Uninitialized', there will be no branches, 'default_branch' cannot not be set.")
-		}
+	if initialization == nil {
+		return fmt.Errorf("initialization is required to create a repository")
+	}
+	parentID := d.Get("parent_repository_id").(string)
+	initialization.initType, err = repositoryInitType(initialization.initType, parentID)
+	if err != nil {
+		return err
+	}
+	if _, ok := d.GetOk("default_branch"); ok && initialization.initType == string(RepoInitTypeValues.Uninitialized) {
+		return fmt.Errorf("default_branch cannot be set on an uninitialized repository without a parent")
 	}
 
 	args := git.CreateRepositoryArgs{
@@ -256,24 +285,27 @@ func resourceGitRepositoryCreate(d *schema.ResourceData, m interface{}) error {
 		},
 	}
 
-	// fork repository
 	if initialization.initType == string(RepoInitTypeValues.Fork) {
-		if parentRepoID, ok := d.GetOk("parent_repository_id"); ok {
-			parentRepo, err := gitRepositoryRead(clients, parentRepoID.(string), "", "")
-			if err != nil {
-				return fmt.Errorf("Failed to locate parent repository [%s]: %+v", parentRepoID, err)
-			}
-			args.GitRepositoryToCreate.ParentRepository = &git.GitRepositoryRef{
-				Id:      parentRepo.Id,
-				Name:    parentRepo.Name,
-				Project: parentRepo.Project,
-			}
+		parent, err := gitRepositoryRead(clients, parentID, "", "")
+		if err != nil {
+			return fmt.Errorf("looking up parent repository %q: %w", parentID, err)
+		}
+		if parent == nil || parent.Id == nil || !strings.EqualFold(parent.Id.String(), parentID) || parent.Project == nil || parent.Project.Id == nil {
+			return fmt.Errorf("could not resolve parent repository %q and its project", parentID)
+		}
+		args.GitRepositoryToCreate.ParentRepository = &git.GitRepositoryRef{
+			Id:      parent.Id,
+			Name:    parent.Name,
+			Project: parent.Project,
 		}
 	}
 
 	createdRepo, err := clients.GitReposClient.CreateRepository(clients.Ctx, args)
 	if err != nil {
 		return fmt.Errorf("Creating repository in Azure DevOps: %+v", err)
+	}
+	if createdRepo == nil || createdRepo.Id == nil {
+		return fmt.Errorf("creating repository in Azure DevOps returned no repository ID")
 	}
 
 	d.SetId(createdRepo.Id.String())
@@ -455,7 +487,7 @@ func waitForBranch(clients *client.AggregatedClient, repoName *string, projectID
 				return nil, "", fmt.Errorf("Retrieving repository: %+v", err)
 			}
 
-			if converter.ToString(gitRepo.DefaultBranch, "") != "" {
+			if gitRepo != nil && converter.ToString(gitRepo.DefaultBranch, "") != "" {
 				state = "Synched"
 			}
 
@@ -545,9 +577,12 @@ func gitRepositoryRead(clients *client.AggregatedClient, repoID string, repoName
 		if err != nil {
 			return nil, err
 		}
+		if allRepo == nil {
+			return nil, fmt.Errorf("listing repositories returned an empty response")
+		}
 		for _, gitRepo := range *allRepo {
-			if strings.EqualFold(gitRepo.Id.String(), identifier) ||
-				strings.EqualFold(*gitRepo.Name, identifier) {
+			if (gitRepo.Id != nil && strings.EqualFold(gitRepo.Id.String(), identifier)) ||
+				(gitRepo.Name != nil && strings.EqualFold(*gitRepo.Name, identifier)) {
 				repo = &gitRepo
 				break
 			}
