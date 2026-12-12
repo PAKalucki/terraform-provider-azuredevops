@@ -93,7 +93,7 @@ A `settings` block supports the following:
 
 ~> **Note:** If `on_push_reset_all_votes` is `true` then `on_push_reset_approved_votes` will be set to `true`. To enable `on_push_reset_approved_votes`, you need explicitly set `on_push_reset_all_votes` `false` or not configure.
 
-* `on_last_iteration_require_vote` (Optional) On last iteration require vote. Defaults to `false`.
+* `on_last_iteration_require_vote` (Optional) Require at least one approval on the last iteration. Defaults to `false`. You can explicitly set this to `false` alongside either vote reset option. When set to `true`, both reset options must be omitted or set to `false`.
 
 
 ---

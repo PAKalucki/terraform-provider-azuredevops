@@ -1,9 +1,13 @@
 package branch
 
 import (
+	"context"
+	"fmt"
 	"maps"
 
 	"github.com/google/uuid"
+	"github.com/hashicorp/go-cty/cty"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/policy"
@@ -18,6 +22,16 @@ func ResourceBranchPolicyMinReviewers() *schema.Resource {
 	})
 
 	settingsSchema := resource.Schema["settings"].Elem.(*schema.Resource).Schema
+	// ConflictsWith tests presence, but callers can explicitly disable an option.
+	resource.ValidateRawResourceConfigFuncs = []schema.ValidateRawResourceConfigFunc{validateReviewerVoteOptions}
+	// Recheck expressions as they become known. Expansion also runs during
+	// deletion, when the stored policy may have conflicting server settings.
+	resource.CustomizeDiff = func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+		return checkReviewerVoteOptions(func(key string) bool {
+			path := "settings.0." + key
+			return d.NewValueKnown(path) && d.Get(path) == true
+		})
+	}
 	maps.Copy(settingsSchema, map[string]*schema.Schema{
 		"reviewer_count": {
 			Type:         schema.TypeInt,
@@ -38,10 +52,9 @@ func ResourceBranchPolicyMinReviewers() *schema.Resource {
 		},
 
 		"on_last_iteration_require_vote": {
-			Type:          schema.TypeBool,
-			Optional:      true,
-			Default:       false,
-			ConflictsWith: []string{"settings.0.on_push_reset_approved_votes", "settings.0.on_push_reset_all_votes"},
+			Type:     schema.TypeBool,
+			Optional: true,
+			Default:  false,
 		},
 
 		"on_each_iteration_require_vote": {
@@ -51,17 +64,15 @@ func ResourceBranchPolicyMinReviewers() *schema.Resource {
 		},
 
 		"on_push_reset_approved_votes": {
-			Type:          schema.TypeBool,
-			Optional:      true,
-			Default:       false,
-			ConflictsWith: []string{"settings.0.on_last_iteration_require_vote"},
+			Type:     schema.TypeBool,
+			Optional: true,
+			Default:  false,
 		},
 
 		"on_push_reset_all_votes": {
-			Type:          schema.TypeBool,
-			Optional:      true,
-			Default:       false,
-			ConflictsWith: []string{"settings.0.on_last_iteration_require_vote"},
+			Type:     schema.TypeBool,
+			Optional: true,
+			Default:  false,
 		},
 
 		"last_pusher_cannot_approve": {
@@ -71,6 +82,37 @@ func ResourceBranchPolicyMinReviewers() *schema.Resource {
 		},
 	})
 	return resource
+}
+
+func validateReviewerVoteOptions(_ context.Context, req schema.ValidateResourceConfigFuncRequest, resp *schema.ValidateResourceConfigFuncResponse) {
+	if req.RawConfig.IsNull() || !req.RawConfig.IsKnown() {
+		return
+	}
+	settings := req.RawConfig.GetAttr("settings")
+	if settings.IsNull() || !settings.IsKnown() || settings.LengthInt() != 1 {
+		return
+	}
+	block := settings.Index(cty.NumberIntVal(0))
+	if block.IsNull() || !block.IsKnown() {
+		return
+	}
+	if err := checkReviewerVoteOptions(func(key string) bool {
+		value := block.GetAttr(key)
+		return value.IsKnown() && !value.IsNull() && value.True()
+	}); err != nil {
+		resp.Diagnostics = append(resp.Diagnostics, diag.FromErr(err)...)
+	}
+}
+
+func checkReviewerVoteOptions(enabled func(string) bool) error {
+	if enabled("on_last_iteration_require_vote") {
+		for _, key := range []string{"on_push_reset_approved_votes", "on_push_reset_all_votes"} {
+			if enabled(key) {
+				return fmt.Errorf("settings.on_last_iteration_require_vote and settings.%s cannot both be true", key)
+			}
+		}
+	}
+	return nil
 }
 
 // API to TF
