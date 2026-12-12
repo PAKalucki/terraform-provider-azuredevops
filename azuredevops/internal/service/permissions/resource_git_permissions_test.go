@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azdosdkmocks"
@@ -18,6 +20,7 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/identity"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -172,6 +175,52 @@ func TestGitPermissionsIdentityLookupFailure(t *testing.T) {
 			clients := &client.AggregatedClient{Ctx: t.Context(), IdentityClient: ids, SecurityClient: azdosdkmocks.NewMockSecurityClient(ctrl)}
 			d := schema.TestResourceDataRaw(t, ResourceGitPermissions().Schema, map[string]interface{}{"project_id": gitProjectID, "repository_id": gitRepositoryID, "principal": principal, "permissions": map[string]interface{}{"GenericRead": "Allow"}})
 			ids.EXPECT().ReadIdentities(gomock.Any(), identity.ReadIdentitiesArgs{SubjectDescriptors: &principal}).Return(nil, errors.New("401 Unauthorized"))
+			require.ErrorContains(t, resourceGitPermissionsCreateOrUpdate(d, clients), "401 Unauthorized")
+			require.Empty(t, d.Id())
+		})
+	}
+}
+
+// Use the SDK's real discovery and identity clients. A direct ACL request
+// skips identity lookup, so it can succeed even when this lookup returns 401.
+func TestGitPermissionsIdentityRoutes(t *testing.T) {
+	for _, tc := range []struct{ name, base, identities string }{
+		{"server", "/tfs/collection", "/tfs/collection"},
+		{"hosted", "/org", "/identity/org"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const subject = "svc.build"
+			mux := http.NewServeMux()
+			options := func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, `{"count":2,"value":[
+					{"id":"e81700f7-3be2-46de-8624-2eb35882fcaa","area":"location","resourceName":"resourceAreas","routeTemplate":"_apis/{resource}","minVersion":"1.0","maxVersion":"7.1","releasedVersion":"7.0","resourceVersion":1},
+					{"id":"28010c54-d0c0-4c89-a5b0-1c9e188b9fb7","area":"identity","resourceName":"identities","routeTemplate":"_apis/{resource}","minVersion":"1.0","maxVersion":"7.1","releasedVersion":"7.0","resourceVersion":1}
+				]}`)
+			}
+			mux.HandleFunc("OPTIONS "+tc.base+"/_apis", options)
+			if tc.identities != tc.base {
+				mux.HandleFunc("OPTIONS "+tc.identities+"/_apis", options)
+			}
+			mux.HandleFunc("GET "+tc.base+"/_apis/resourceAreas", func(w http.ResponseWriter, req *http.Request) {
+				if tc.identities == tc.base {
+					fmt.Fprint(w, `{"count":0,"value":[]}`)
+					return
+				}
+				fmt.Fprintf(w, `{"count":1,"value":[{"id":"%s","locationUrl":"http://%s%s"}]}`, identity.ResourceAreaId, req.Host, tc.identities)
+			})
+			mux.HandleFunc("GET "+tc.identities+"/_apis/identities", func(w http.ResponseWriter, req *http.Request) {
+				assert.Equal(t, subject, req.URL.Query().Get("subjectDescriptors"))
+				w.WriteHeader(http.StatusUnauthorized)
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			ids, err := identity.NewClient(t.Context(), azuredevops.NewAnonymousConnection(server.URL+tc.base+"/"))
+			require.NoError(t, err)
+			clients := &client.AggregatedClient{Ctx: t.Context(), IdentityClient: ids, SecurityClient: azdosdkmocks.NewMockSecurityClient(gomock.NewController(t))}
+			d := schema.TestResourceDataRaw(t, ResourceGitPermissions().Schema, map[string]interface{}{
+				"project_id": gitProjectID, "repository_id": gitRepositoryID, "principal": subject,
+				"permissions": map[string]interface{}{"GenericRead": "Allow"},
+			})
 			require.ErrorContains(t, resourceGitPermissionsCreateOrUpdate(d, clients), "401 Unauthorized")
 			require.Empty(t, d.Id())
 		})
