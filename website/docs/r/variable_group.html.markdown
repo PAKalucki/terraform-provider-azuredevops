@@ -97,9 +97,11 @@ The following arguments are supported:
 
 * `name` - (Required) The name of the Variable Group.
 
-* `allow_access` - (Required) Boolean that indicate if this variable group is shared by all pipelines of this project.
+* `allow_access` - (Optional) Allow all pipelines in the project to use the group. Defaults to `false`. Changing only this setting updates pipeline authorization without rewriting variables.
 
-* `variable` - (Required) One or more `variable` blocks as documented below.
+* `variable` - (Optional) A set of variables as documented below. Supply at least one `variable` or `variable_wo` block.
+
+* `variable_wo` - (Optional) A list of write-only secrets. Each block requires a unique `name`, a `value_wo` and a positive `value_wo_version`. Increment the version to rotate the secret. Cannot be combined with `key_vault`.
 
 ---
 
@@ -111,15 +113,28 @@ The following arguments are supported:
 
 A `variable` block supports the following:
 
-!> **Warning** variable can have either only `value` attribute or both `is_secret` and `secret_value` attributes
+For a plain variable, supply `value`. For a secret, supply both `is_secret = true`
+and `secret_value`. Supplying `value` with `is_secret = true` fails during apply.
+For a linked Key Vault, supply only the variable name.
 
 * `name` - (Required) The key value used for the variable. Must be unique within the Variable Group.
 
 * `value` - (Optional) The value of the variable. If omitted, it will default to empty string.
 
-* `secret_value` - (Optional) The secret value of the variable. If omitted, it will default to empty string. Used when `is_secret` set to `true`.
+* `secret_value` - (Optional) Required with `is_secret = true`. Terraform stores this sensitive value in state. Use `variable_wo` for ephemeral inputs.
 
 * `is_secret` - (Optional) A boolean flag describing if the variable value is sensitive. Defaults to `false`.
+
+Azure DevOps masks secret values on read. Terraform cannot detect an external
+rotation. Updating a different variable or the group description preserves
+unchanged secrets. Renaming a secret creates a new entry with the supplied
+value.
+
+Terraform cannot address individual `variable` blocks by index because they
+form a set. If another system manages all variables after creation, use
+`lifecycle { ignore_changes = [variable] }`. This ignores additions and
+removals as well as value changes. To manage selected variables independently,
+see [azuredevops_variable_group_variable](https://github.com/PAKalucki/terraform-provider-azuredevops/blob/main/website/docs/r/variable_group_variable.html.markdown).
 
 ---
 

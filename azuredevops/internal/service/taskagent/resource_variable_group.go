@@ -176,7 +176,7 @@ func resourceVariableGroupCreate(d *schema.ResourceData, m interface{}) error {
 	}
 
 	// Update Allow Access with definition Reference
-	definitionResourceReferenceArgs := expandAllowAccess(d, addedVariableGroup)
+	definitionResourceReferenceArgs := expandAllowAccess(d)
 	definitionResourceReference, err := updateDefinitionResourceAuth(clients, definitionResourceReferenceArgs, projectID)
 	if err != nil {
 		return fmt.Errorf("Creating definitionResourceReference Azure DevOps object: %+v", err)
@@ -242,34 +242,36 @@ func resourceVariableGroupRead(d *schema.ResourceData, m interface{}) error {
 func resourceVariableGroupUpdate(d *schema.ResourceData, m interface{}) error {
 	clients := m.(*client.AggregatedClient)
 
-	variableGroupParams, projectID, err := expandVariableGroupParameters(clients, d)
-	if err != nil {
-		return fmt.Errorf("Expanding variable group resource data: %+v", err)
-	}
-
-	_, variableGroupID, err := tfhelper.ParseProjectIDAndResourceID(d)
+	projectID, variableGroupID, err := tfhelper.ParseProjectIDAndResourceID(d)
 	if err != nil {
 		return fmt.Errorf("Parsing the variable group ID from the Terraform resource data: %+v", err)
 	}
 
-	updatedVariableGroup, err := updateVariableGroup(clients, variableGroupParams, &variableGroupID)
-	if err != nil {
-		return fmt.Errorf("Updating variable group in Azure DevOps: %+v", err)
+	// Pipeline authorization has its own API. Never rewrite variables on an
+	// access-only change, including variables managed outside Terraform.
+	if d.HasChangesExcept("allow_access") {
+		params, _, err := expandVariableGroupParameters(clients, d)
+		if err != nil {
+			return fmt.Errorf("Expanding variable group resource data: %+v", err)
+		}
+
+		updated, err := updateVariableGroup(clients, params, &variableGroupID)
+		if err != nil {
+			return fmt.Errorf("Updating variable group in Azure DevOps: %+v", err)
+		}
+
+		if err := flattenVariableGroup(d, updated, &projectID); err != nil {
+			return fmt.Errorf("Flattening variable group: %+v", err)
+		}
 	}
 
-	err = flattenVariableGroup(d, updatedVariableGroup, projectID)
-	if err != nil {
-		return fmt.Errorf("Flattening variable group: %+v", err)
+	if d.HasChange("allow_access") {
+		references, err := updateDefinitionResourceAuth(clients, expandAllowAccess(d), &projectID)
+		if err != nil {
+			return fmt.Errorf("Updating definitionResourceReference Azure DevOps object: %+v", err)
+		}
+		flattenAllowAccess(d, references)
 	}
-
-	// Update Allow Access
-	definitionResourceReferenceArgs := expandAllowAccess(d, updatedVariableGroup)
-	definitionResourceReference, err := updateDefinitionResourceAuth(clients, definitionResourceReferenceArgs, projectID)
-	if err != nil {
-		return fmt.Errorf("Updating definitionResourceReference Azure DevOps object: %+v", err)
-	}
-
-	flattenAllowAccess(d, definitionResourceReference)
 
 	return resourceVariableGroupRead(d, m)
 }
@@ -356,6 +358,15 @@ func deleteVariableGroup(clients *client.AggregatedClient, projectId *string, va
 	return err
 }
 
+// Azure DevOps preserves an existing secret when the update sends an explicit
+// JSON null. The SDK's VariableValue omits nil values, and "" clears the secret.
+func variableGroupSecret(value string, unchanged bool) map[string]interface{} {
+	if unchanged {
+		return map[string]interface{}{"isSecret": true, "value": nil}
+	}
+	return map[string]interface{}{"isSecret": true, "value": value}
+}
+
 // Convert internal Terraform data structure to an AzDO data structure
 func expandVariableGroupParameters(clients *client.AggregatedClient, d *schema.ResourceData) (*taskagent.VariableGroupParameters, *string, error) {
 	projectID := converter.String(d.Get("project_id").(string))
@@ -382,15 +393,14 @@ func expandVariableGroupParameters(clients *client.AggregatedClient, d *schema.R
 	}
 	variableMap := make(map[string]interface{})
 
+	previousVariables, _ := d.GetChange("variable")
 	for _, variable := range variables {
 		asMap := variable.(map[string]interface{})
 
 		isSecret := converter.Bool(asMap["is_secret"].(bool))
 		if *isSecret {
-			variableMap[asMap["name"].(string)] = taskagent.VariableValue{
-				Value:    converter.String(asMap["secret_value"].(string)),
-				IsSecret: isSecret,
-			}
+			unchanged := d.Id() != "" && previousVariables.(*schema.Set).Contains(asMap)
+			variableMap[asMap["name"].(string)] = variableGroupSecret(asMap["secret_value"].(string), unchanged)
 		} else {
 			variableMap[asMap["name"].(string)] = taskagent.VariableValue{
 				Value:    converter.String(asMap["value"].(string)),
@@ -406,11 +416,20 @@ func expandVariableGroupParameters(clients *client.AggregatedClient, d *schema.R
 	if len(woVariables) > 0 && d.Get("key_vault.#").(int) > 0 {
 		return nil, nil, fmt.Errorf("variable_wo cannot be used with key_vault")
 	}
-	for _, variable := range woVariables {
+	// Match revisions by name so reordering variable_wo blocks never rotates a secret.
+	previousWO, _ := d.GetChange("variable_wo")
+	revisions := map[string]int{}
+	for _, entry := range previousWO.([]interface{}) {
+		block := entry.(map[string]interface{})
+		revisions[block["name"].(string)] = block["value_wo_version"].(int)
+	}
+	for i, variable := range woVariables {
 		if _, exists := variableMap[variable.Name]; exists {
 			return nil, nil, fmt.Errorf("variable %q is configured in both variable and variable_wo", variable.Name)
 		}
-		variableMap[variable.Name] = taskagent.VariableValue{Value: converter.String(variable.Value), IsSecret: converter.Bool(true)}
+		previous, found := revisions[variable.Name]
+		unchanged := d.Id() != "" && found && previous == d.Get(fmt.Sprintf("variable_wo.%d.value_wo_version", i)).(int)
+		variableMap[variable.Name] = variableGroupSecret(variable.Value, unchanged)
 	}
 	projectUUId, err := uuid.Parse(*projectID)
 	if err != nil {
@@ -615,22 +634,13 @@ func flattenKeyVault(d *schema.ResourceData, variableGroup *taskagent.VariableGr
 }
 
 // Convert internal Terraform data structure to an AzDO data structure for Allow Access
-func expandAllowAccess(d *schema.ResourceData, createdVariableGroup *taskagent.VariableGroup) []build.DefinitionResourceReference {
-	resourceRefType := "variablegroup"
-	variableGroupID := strconv.Itoa(*createdVariableGroup.Id)
-
-	var arrayDefinitionResourceReference []build.DefinitionResourceReference
-
-	defResourceRef := build.DefinitionResourceReference{
-		Type:       &resourceRefType,
+func expandAllowAccess(d *schema.ResourceData) []build.DefinitionResourceReference {
+	return []build.DefinitionResourceReference{{
+		Type:       converter.String("variablegroup"),
 		Authorized: converter.Bool(d.Get("allow_access").(bool)),
-		Name:       createdVariableGroup.Name,
-		Id:         &variableGroupID,
-	}
-
-	arrayDefinitionResourceReference = append(arrayDefinitionResourceReference, defResourceRef)
-
-	return arrayDefinitionResourceReference
+		Name:       converter.String(d.Get("name").(string)),
+		Id:         converter.String(d.Id()),
+	}}
 }
 
 // Make the Azure DevOps API call to update the Definition resource = Allow Access
