@@ -20,6 +20,11 @@ import (
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/servicehooks"
 )
 
+const (
+	defaultWebhookResourceVersion = "latest"
+	defaultWebhookDelivery        = "all"
+)
+
 func ResourceServicehookWebhookTfs() *schema.Resource {
 	resourceSchema := map[string]*schema.Schema{
 		"project_id": {
@@ -61,28 +66,28 @@ func ResourceServicehookWebhookTfs() *schema.Resource {
 		"resource_details_to_send": {
 			Type:         schema.TypeString,
 			Optional:     true,
-			Default:      "all",
+			Default:      defaultWebhookDelivery,
 			ValidateFunc: validation.StringInSlice([]string{"all", "minimal", "none"}, false),
 			Description:  "Resource details to send - all, minimal, or none",
 		},
 		"messages_to_send": {
 			Type:         schema.TypeString,
 			Optional:     true,
-			Default:      "all",
+			Default:      defaultWebhookDelivery,
 			ValidateFunc: validation.StringInSlice([]string{"all", "text", "html", "markdown", "none"}, false),
 			Description:  "Resource details to send - all, text, html, markdown or none",
 		},
 		"detailed_messages_to_send": {
 			Type:         schema.TypeString,
 			Optional:     true,
-			Default:      "all",
+			Default:      defaultWebhookDelivery,
 			ValidateFunc: validation.StringInSlice([]string{"all", "text", "html", "markdown", "none"}, false),
 			Description:  "Detailed messages to send - all, text, html, markdown or none",
 		},
 		"resource_version": {
 			Type:        schema.TypeString,
 			Optional:    true,
-			Default:     "latest",
+			Default:     defaultWebhookResourceVersion,
 			Description: "The resource version for the webhook subscription",
 		},
 	}
@@ -219,26 +224,22 @@ func flattenServicehookWebhookTfs(d *schema.ResourceData, subscription *serviceh
 	d.Set("project_id", (*subscription.PublisherInputs)["projectId"])
 	d.Set("url", (*subscription.ConsumerInputs)["url"])
 
-	if subscription.ResourceVersion != nil {
-		d.Set("resource_version", *subscription.ResourceVersion)
-	}
+	d.Set("resource_version", converter.ToString(subscription.ResourceVersion, defaultWebhookResourceVersion))
 
-	// Parse acceptUntrustedCerts
-	if acceptUntrustedCerts, exists := (*subscription.ConsumerInputs)["acceptUntrustedCerts"]; exists {
-		if acceptBool, err := strconv.ParseBool(acceptUntrustedCerts); err == nil {
-			d.Set("accept_untrusted_certs", acceptBool)
+	// Azure DevOps omits default consumer settings on some subscriptions.
+	inputs := *subscription.ConsumerInputs
+	accept, err := strconv.ParseBool(inputs["acceptUntrustedCerts"])
+	d.Set("accept_untrusted_certs", err == nil && accept)
+	for key, field := range map[string]string{
+		"resourceDetailsToSend":  "resource_details_to_send",
+		"messagesToSend":         "messages_to_send",
+		"detailedMessagesToSend": "detailed_messages_to_send",
+	} {
+		value, ok := inputs[key]
+		if !ok {
+			value = defaultWebhookDelivery
 		}
-	}
-
-	// Set resource details and messages
-	if resourceDetails, exists := (*subscription.ConsumerInputs)["resourceDetailsToSend"]; exists {
-		d.Set("resource_details_to_send", resourceDetails)
-	}
-	if messages, exists := (*subscription.ConsumerInputs)["messagesToSend"]; exists {
-		d.Set("messages_to_send", messages)
-	}
-	if detailedMessages, exists := (*subscription.ConsumerInputs)["detailedMessagesToSend"]; exists {
-		d.Set("detailed_messages_to_send", detailedMessages)
+		d.Set(field, value)
 	}
 
 	// Parse HTTP headers

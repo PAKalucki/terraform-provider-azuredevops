@@ -62,7 +62,7 @@ The following arguments are supported:
 
 * `project_id` - (Required) The ID of the project in which the policy will be created.
 
-* `max_file_size` - (Required) Block pushes that contain new or updated files larger than this limit. Possible values are: `1, 2, 5, 10, 50, 100, 200` (MB).
+* `max_file_size` - (Required) Block pushes that contain new or updated files larger than this limit. Specify a positive whole number of MiB (1 MiB = 1,048,576 bytes).
 
 ---
 

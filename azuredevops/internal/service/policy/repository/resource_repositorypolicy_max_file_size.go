@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"math"
+
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -19,7 +21,7 @@ func ResourceRepositoryMaxFileSize() *schema.Resource {
 	resource.Schema["max_file_size"] = &schema.Schema{
 		Type:         schema.TypeInt,
 		Required:     true,
-		ValidateFunc: validation.IntInSlice([]int{1, 2, 5, 10, 50, 100, 200}),
+		ValidateFunc: validation.IntBetween(1, math.MaxInt/UNIT),
 	}
 	return resource
 }
@@ -31,8 +33,7 @@ func fileSizeFlattenFunc(d *schema.ResourceData, policyConfig *policy.PolicyConf
 	}
 
 	policySettings := policyConfig.Settings.(map[string]interface{})
-	_ = d.Set("max_file_size", policySettings["maximumGitBlobSizeInBytes"].(float64)/UNIT)
-	return nil
+	return d.Set("max_file_size", policySettings["maximumGitBlobSizeInBytes"].(float64)/UNIT)
 }
 
 func fileSizeExpandFunc(d *schema.ResourceData, typeID uuid.UUID) (*policy.PolicyConfiguration, *string, error) {

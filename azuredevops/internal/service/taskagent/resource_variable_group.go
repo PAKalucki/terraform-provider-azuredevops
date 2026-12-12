@@ -25,7 +25,8 @@ import (
 )
 
 const (
-	azureKeyVaultType = "AzureKeyVault"
+	azureKeyVaultType          = "AzureKeyVault"
+	defaultKeyVaultSearchDepth = 20
 )
 
 type KeyVaultSecretAttributes struct {
@@ -148,7 +149,7 @@ func ResourceVariableGroup() *schema.Resource {
 						"search_depth": {
 							Type:     schema.TypeInt,
 							Optional: true,
-							Default:  20,
+							Default:  defaultKeyVaultSearchDepth,
 						},
 					},
 				},
@@ -601,6 +602,7 @@ func flattenKeyVault(d *schema.ResourceData, variableGroup *taskagent.VariableGr
 	keyVault := []map[string]interface{}{{
 		"name":                providerData.Vault,
 		"service_endpoint_id": providerData.ServiceEndpointId.String(),
+		"search_depth":        defaultKeyVaultSearchDepth,
 	}}
 
 	keyVaultRaw := d.Get("key_vault").([]interface{})

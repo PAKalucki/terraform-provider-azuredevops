@@ -353,9 +353,13 @@ func flattenServiceEndpointKubernetes(d *schema.ResourceData, serviceEndpoint *s
 				clusterNameIndex = k + 1
 			}
 		}
-		clusterAdmin, err := strconv.ParseBool((*serviceEndpoint.Data)["clusterAdmin"])
-		if err != nil {
-			return fmt.Errorf("Parsing `cluster_admin` value. Error: %+v", err)
+		clusterAdmin := false
+		if raw := (*serviceEndpoint.Data)["clusterAdmin"]; raw != "" {
+			var err error
+			clusterAdmin, err = strconv.ParseBool(raw)
+			if err != nil {
+				return fmt.Errorf("parsing cluster_admin: %w", err)
+			}
 		}
 		configItems := map[string]interface{}{
 			"azure_environment": (*serviceEndpoint.Authorization.Parameters)["azureEnvironment"],

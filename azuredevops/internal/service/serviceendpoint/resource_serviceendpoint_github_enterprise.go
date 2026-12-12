@@ -135,27 +135,24 @@ func resourceServiceEndpointGitHubEnterpriseDelete(d *schema.ResourceData, m int
 
 func flattenServiceEndpointGitHubEnterprise(d *schema.ResourceData, serviceEndpoint *serviceendpoint.ServiceEndpoint) {
 	doBaseFlattening(d, serviceEndpoint)
-
-	if serviceEndpoint != nil {
-		if serviceEndpoint.Authorization != nil && serviceEndpoint.Authorization.Scheme != nil {
-			if strings.EqualFold(*serviceEndpoint.Authorization.Scheme, "Token") {
-				authPersonalSet := writeonly.Get(d, "auth_personal").(*schema.Set).List()
-				authPersonal := flattenAuthPersonGithubEnterprise(authPersonalSet)
-				if authPersonal != nil {
-					d.Set("auth_personal", authPersonal)
-				}
+	if serviceEndpoint.Url != nil {
+		d.Set("url", *serviceEndpoint.Url)
+	}
+	auth := serviceEndpoint.Authorization
+	if auth == nil || auth.Scheme == nil {
+		return
+	}
+	switch {
+	case strings.EqualFold(*auth.Scheme, "Token"):
+		authPersonalSet := writeonly.Get(d, "auth_personal").(*schema.Set).List()
+		if authPersonal := flattenAuthPersonGithubEnterprise(authPersonalSet); authPersonal != nil {
+			d.Set("auth_personal", authPersonal)
+		}
+	case strings.EqualFold(*auth.Scheme, "OAuth"), strings.EqualFold(*auth.Scheme, "OAuth2"):
+		if auth.Parameters != nil {
+			if id := (*auth.Parameters)["ConfigurationId"]; id != "" {
+				d.Set("auth_oauth", []map[string]interface{}{{"oauth_configuration_id": id}})
 			}
-		}
-		if strings.EqualFold(*serviceEndpoint.Authorization.Scheme, "OAuth") {
-			d.Set("auth_oauth", &[]map[string]interface{}{
-				{
-					"oauth_configuration_id": (*serviceEndpoint.Authorization.Parameters)["ConfigurationId"],
-				},
-			})
-		}
-
-		if serviceEndpoint.Url != nil {
-			d.Set("url", *serviceEndpoint.Url)
 		}
 	}
 }

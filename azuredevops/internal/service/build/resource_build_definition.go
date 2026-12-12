@@ -26,6 +26,7 @@ import (
 )
 
 const (
+	defaultRepositoryBranch = "master"
 	bdVariable              = "variable"
 	bdVariableName          = "name"
 	bdVariableValue         = "value"
@@ -183,7 +184,7 @@ func ResourceBuildDefinition() *schema.Resource {
 						"branch_name": {
 							Type:     schema.TypeString,
 							Optional: true,
-							Default:  "master",
+							Default:  defaultRepositoryBranch,
 							StateFunc: func(v interface{}) string {
 								return strings.TrimPrefix(v.(string), "refs/heads/")
 							},
@@ -866,6 +867,10 @@ func flattenVariableGroups(buildDefinition *build.BuildDefinition) []int {
 }
 
 func flattenRepository(buildDefinition *build.BuildDefinition) (interface{}, error) {
+	if buildDefinition.Repository == nil || buildDefinition.Repository.Type == nil || buildDefinition.Repository.Id == nil {
+		return nil, errors.New("build definition is missing its repository, type or ID")
+	}
+	repositoryURL := converter.ToString(buildDefinition.Repository.Url, "")
 	yamlFilePath := ""
 	githubEnterpriseUrl := ""
 
@@ -877,13 +882,13 @@ func flattenRepository(buildDefinition *build.BuildDefinition) (interface{}, err
 			yamlFilePath = v
 		}
 	}
-	if yamlProcess, ok := buildDefinition.Process.(*build.YamlProcess); ok {
-		yamlFilePath = *yamlProcess.YamlFilename
+	if yamlProcess, ok := buildDefinition.Process.(*build.YamlProcess); ok && yamlProcess != nil {
+		yamlFilePath = converter.ToString(yamlProcess.YamlFilename, "")
 	}
 
 	// Set github_enterprise_url value from buildDefinition.Repository URL
 	if strings.EqualFold(*buildDefinition.Repository.Type, string(model.RepoTypeValues.GitHubEnterprise)) {
-		repoUrl, err := url.Parse(*buildDefinition.Repository.Url)
+		repoUrl, err := url.Parse(repositoryURL)
 		if err != nil {
 			return nil, fmt.Errorf("Unable to parse repository URL: %+v ", err)
 		}
@@ -894,12 +899,12 @@ func flattenRepository(buildDefinition *build.BuildDefinition) (interface{}, err
 		"yml_path":              yamlFilePath,
 		"repo_id":               *buildDefinition.Repository.Id,
 		"repo_type":             *buildDefinition.Repository.Type,
-		"branch_name":           strings.TrimPrefix(*buildDefinition.Repository.DefaultBranch, "refs/heads/"),
+		"branch_name":           strings.TrimPrefix(converter.ToString(buildDefinition.Repository.DefaultBranch, defaultRepositoryBranch), "refs/heads/"),
 		"github_enterprise_url": githubEnterpriseUrl,
-		"url":                   *buildDefinition.Repository.Url,
+		"url":                   repositoryURL,
 	}}
 
-	if buildDefinition.Repository != nil && buildDefinition.Repository.Properties != nil {
+	if buildDefinition.Repository.Properties != nil {
 		if connectionID, ok := (*buildDefinition.Repository.Properties)["connectedServiceId"]; ok {
 			repo[0]["service_connection_id"] = connectionID
 		}
