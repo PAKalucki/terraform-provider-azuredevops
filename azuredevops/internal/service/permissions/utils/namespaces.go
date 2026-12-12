@@ -232,6 +232,9 @@ func (sn *SecurityNamespace) GetActionDefinitions() (*map[string]security.Action
 
 		actionMap := map[string]security.ActionDefinition{}
 		for _, action := range *(*secns)[0].Actions {
+			if action.Name == nil {
+				return nil, fmt.Errorf("missing action name in security namespace")
+			}
 			actionMap[*action.Name] = action
 		}
 		sn.actions = &actionMap
@@ -272,34 +275,29 @@ func (sn *SecurityNamespace) GetAccessControlList(descriptorList *[]string) (*se
 }
 
 func (sn *SecurityNamespace) tryGetIdentitiesFromSubjects(principal *[]string) (*[]identity.Identity, error) {
-	descriptors := linq.From(*principal).
-		Aggregate(func(r interface{}, i interface{}) interface{} {
-			if r.(string) == "" {
-				return i
-			}
-			return r.(string) + "," + i.(string)
-		}).(string)
-
-	idlist, err := sn.identityClient.ReadIdentities(sn.context, identity.ReadIdentitiesArgs{
-		SubjectDescriptors: converter.String(descriptors),
+	if principal == nil || len(*principal) == 0 {
+		return nil, fmt.Errorf("principal is nil or empty")
+	}
+	ids, err := sn.identityClient.ReadIdentities(sn.context, identity.ReadIdentitiesArgs{
+		SubjectDescriptors: converter.String(strings.Join(*principal, ",")),
 	})
 	if err != nil {
 		return nil, err
 	}
-
-	var emptyId identity.Identity
-	linq.From(*idlist).Where(func(ele interface{}) bool {
-		if val, ok := ele.(identity.Identity); ok {
-			if val == emptyId {
-				return false
-			}
-			if val.IsActive == nil || val.IsActive != nil && *val.IsActive {
-				return true
-			}
+	if ids == nil {
+		return nil, fmt.Errorf("missing identity response for requested principals")
+	}
+	active := make([]identity.Identity, 0, len(*ids))
+	for _, id := range *ids {
+		if id == (identity.Identity{}) || !converter.ToBool(id.IsActive, true) {
+			continue
 		}
-		return false
-	}).ToSlice(idlist)
-	return idlist, nil
+		if id.Descriptor == nil || *id.Descriptor == "" {
+			return nil, fmt.Errorf("missing identity descriptor for requested principal")
+		}
+		active = append(active, id)
+	}
+	return &active, nil
 }
 
 func (sn *SecurityNamespace) getIdentitiesFromSubjects(principal *[]string) (*[]identity.Identity, error) {
@@ -491,12 +489,16 @@ func (sn *SecurityNamespace) GetPrincipalPermissions(principal *[]string) (*[]Pr
 		return nil, err
 	}
 
-	var descriptorList []string
-	linq.From(*idList).
-		SelectT(func(elem interface{}) string {
-			return *elem.(identity.Identity).Descriptor
-		}).
-		ToSlice(&descriptorList)
+	// An empty descriptor filter would query the entire ACL.
+	if len(*idList) == 0 {
+		return nil, nil
+	}
+	descriptorList := make([]string, 0, len(*idList))
+	idMap := make(map[string]identity.Identity, len(*idList))
+	for _, id := range *idList {
+		descriptorList = append(descriptorList, *id.Descriptor)
+		idMap[*id.Descriptor] = id
+	}
 	acl, err := sn.GetAccessControlList(&descriptorList)
 	if err != nil {
 		return nil, err
@@ -504,11 +506,9 @@ func (sn *SecurityNamespace) GetPrincipalPermissions(principal *[]string) (*[]Pr
 	if acl == nil {
 		return nil, nil
 	}
-	idMap := map[string]identity.Identity{}
-	linq.From(*idList).
-		ToMapBy(&idMap,
-			func(item interface{}) interface{} { return *item.(identity.Identity).Descriptor },
-			func(item interface{}) interface{} { return item })
+	if acl.AcesDictionary == nil {
+		return nil, fmt.Errorf("missing entries in access control list")
+	}
 
 	// The descriptor from the ACL may be different from the original descriptor
 	// Try to get the ACL using the descriptor from the ACL and add it to the collection
@@ -520,6 +520,9 @@ func (sn *SecurityNamespace) GetPrincipalPermissions(principal *[]string) (*[]Pr
 			})
 			if err != nil {
 				return nil, fmt.Errorf("Unable to get identity details for descriptor [%s]", descriptor)
+			}
+			if identityDetails == nil || len(*identityDetails) != 1 {
+				return nil, fmt.Errorf("expected a single identity for descriptor [%s]", descriptor)
 			}
 			idMap[descriptor] = (*identityDetails)[0]
 		}
@@ -539,7 +542,13 @@ func (sn *SecurityNamespace) GetPrincipalPermissions(principal *[]string) (*[]Pr
 			SubjectDescriptor: *(subject.SubjectDescriptor),
 			Permissions:       map[ActionName]PermissionType{},
 		}
+		if ace.Allow == nil || ace.Deny == nil {
+			return nil, fmt.Errorf("incomplete access control entry for descriptor [%s]", descriptor)
+		}
 		for actionName, actionDef := range *actions {
+			if actionDef.Bit == nil {
+				return nil, fmt.Errorf("missing bit for permission %q", actionName)
+			}
 			switch {
 			case (*ace.Allow)&(*actionDef.Bit) != 0:
 				subjectPerm.Permissions[ActionName(actionName)] = PermissionTypeValues.Allow
