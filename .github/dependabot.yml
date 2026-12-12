@@ -9,3 +9,16 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+
+  - package-ecosystem: "gomod"
+    directory: "/"
+    allow:
+      - dependency-type: "all"
+    groups:
+      go-modules:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
