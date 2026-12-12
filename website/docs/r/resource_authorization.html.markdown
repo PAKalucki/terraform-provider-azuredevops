@@ -7,9 +7,9 @@ description: |-
 
 # azuredevops_resource_authorization
 
-Manages authorization of resources, e.g. for access in build pipelines.
+Manages pipeline access to service connections, agent queues and variable groups.
 
-Currently supported resources: service endpoint (aka service connection, endpoint).
+~> **Deprecated** Use `azuredevops_pipeline_authorization` for new configurations.
 
 ## Example Usage
 
@@ -41,7 +41,9 @@ resource "azuredevops_resource_authorization" "example" {
 
 The following arguments are supported:
 
-* `authorized` - (Required) Set to true to allow public access in the project.
+Changing `project_id`, `resource_id`, `type` or `definition_id` replaces the authorization so Terraform can revoke the previous grant. Changing only `authorized` updates access in place.
+
+* `authorized` - (Required) Set to `true` to grant access or `false` to revoke it.
 
 * `project_id` - (Required) The project ID or project name.
 
@@ -49,13 +51,17 @@ The following arguments are supported:
 
 ---
 
-* `definition_id` - (Optional) The ID of the build definition to authorize.
+* `definition_id` - (Optional) The ID of the build definition to authorize. Omit it to manage access for all pipelines in the project.
 
 * `type` - (Optional) The type of the resource to authorize. Possible values: `endpoint`, `queue`, `variablegroup`. Defaults to value: `endpoint`.
 
 ## Attributes Reference
 
 No attributes are exported
+
+## Timeouts
+
+The `create`, `update` and `delete` timeouts each default to 2 minutes. When granting access, the provider waits for Azure DevOps to return the requested authorization. A later refresh will detect if someone has removed the grant.
 
 ## Relevant Links
 

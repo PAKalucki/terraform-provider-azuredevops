@@ -3,7 +3,8 @@ package build
 import (
 	"context"
 	"fmt"
-	"log"
+	"strings"
+	"time"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
@@ -14,8 +15,6 @@ import (
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 )
 
-const msgErrorAuthorizationNoLongerExists = "[WARN] The authorization with ID '%s' no longer exists. Setting Id to empty \n"
-
 // ResourceResourceAuthorization schema and implementation for resource authorization resource
 func ResourceResourceAuthorization() *schema.Resource {
 	return &schema.Resource{
@@ -23,6 +22,11 @@ func ResourceResourceAuthorization() *schema.Resource {
 		Read:   resourceResourceAuthorizationRead,
 		Update: resourceResourceAuthorizationUpdate,
 		Delete: resourceResourceAuthorizationDelete,
+		Timeouts: &schema.ResourceTimeout{
+			Create: schema.DefaultTimeout(2 * time.Minute),
+			Update: schema.DefaultTimeout(2 * time.Minute),
+			Delete: schema.DefaultTimeout(2 * time.Minute),
+		},
 
 		DeprecationMessage: "This resource will be deprecated and removed in the future. Please use `azuredevops_pipeline_authorization` instead.",
 
@@ -35,18 +39,21 @@ func ResourceResourceAuthorization() *schema.Resource {
 			"resource_id": {
 				Type:         schema.TypeString,
 				Required:     true,
+				ForceNew:     true,
 				Description:  "id of the resource",
 				ValidateFunc: validation.StringIsNotWhiteSpace,
 			},
 			"definition_id": {
 				Type:         schema.TypeInt,
 				Optional:     true,
+				ForceNew:     true,
 				Description:  "id of the build definition",
 				ValidateFunc: validation.IntAtLeast(1),
 			},
 			"type": {
 				Type:             schema.TypeString,
 				Optional:         true,
+				ForceNew:         true,
 				Default:          "endpoint",
 				Description:      "type of the resource",
 				DiffSuppressFunc: suppress.CaseDifference,
@@ -62,106 +69,90 @@ func ResourceResourceAuthorization() *schema.Resource {
 }
 
 func resourceResourceAuthorizationCreate(d *schema.ResourceData, m interface{}) error {
-	clients := m.(*client.AggregatedClient)
-	authorizedResource, projectID, definitionID := expandAuthorizedResource(d)
-
-	err := sendAuthorizedResourceToAPI(clients, authorizedResource, projectID, definitionID)
-	if err != nil {
-		return fmt.Errorf("creating authorized resource: %+v", err)
-	}
-
-	d.SetId(*authorizedResource.Id)
-	return resourceResourceAuthorizationRead(d, m)
-}
-
-func resourceResourceAuthorizationRead(d *schema.ResourceData, m interface{}) error {
-	ctx := context.Background()
-	clients := m.(*client.AggregatedClient)
-
-	authorizedResource, projectID, definitionID := expandAuthorizedResource(d)
-
-	if definitionID == 0 {
-		if *authorizedResource.Authorized {
-			// (attempt) flatten read result from ado
-			resourceRefs, err := clients.BuildClient.GetProjectResources(ctx, build.GetProjectResourcesArgs{
-				Project: &projectID,
-				Type:    authorizedResource.Type,
-				Id:      authorizedResource.Id,
-			})
-			if err != nil {
-				return err
-			}
-
-			if len(*resourceRefs) == 0 {
-				log.Printf(msgErrorAuthorizationNoLongerExists, *(authorizedResource.Id))
-				d.SetId("")
-				return nil
-			}
-
-			flattenAuthorizedResource(d, &(*resourceRefs)[0], projectID, definitionID)
-		} else {
-			// flatten structure provided by user-configuration and not read from ado
-			flattenAuthorizedResource(d, authorizedResource, projectID, definitionID)
-		}
-	} else {
-		resourceRefs, err := clients.BuildClient.GetDefinitionResources(ctx, build.GetDefinitionResourcesArgs{
-			Project:      &projectID,
-			DefinitionId: &definitionID,
-		})
-		if err != nil {
-			if utils.ResponseWasNotFound(err) {
-				log.Printf(msgErrorAuthorizationNoLongerExists, *(authorizedResource.Id))
-				d.SetId("")
-				return nil
-			}
-			return err
-		}
-
-		if len(*resourceRefs) == 0 {
-			log.Printf(msgErrorAuthorizationNoLongerExists, *(authorizedResource.Id))
-			d.SetId("")
-			return nil
-		}
-
-		for _, resource := range *resourceRefs {
-			if resource.Id == authorizedResource.Id {
-				flattenAuthorizedResource(d, &resource, projectID, definitionID)
-				return nil
-			}
-		}
-
-		// flatten structure provided by user-configuration and not read from ado
-		flattenAuthorizedResource(d, authorizedResource, projectID, definitionID)
-	}
-
-	return nil
+	return setResourceAuthorization(d, m.(*client.AggregatedClient), schema.TimeoutCreate)
 }
 
 func resourceResourceAuthorizationUpdate(d *schema.ResourceData, m interface{}) error {
-	clients := m.(*client.AggregatedClient)
-	authorizedResource, projectID, definitionID := expandAuthorizedResource(d)
-
-	err := sendAuthorizedResourceToAPI(clients, authorizedResource, projectID, definitionID)
-	if err != nil {
-		return fmt.Errorf("updating authorized resource: %+v", err)
-	}
-
-	return resourceResourceAuthorizationRead(d, m)
+	return setResourceAuthorization(d, m.(*client.AggregatedClient), schema.TimeoutUpdate)
 }
 
 func resourceResourceAuthorizationDelete(d *schema.ResourceData, m interface{}) error {
-	clients := m.(*client.AggregatedClient)
-	authorizedResource, projectID, definitionID := expandAuthorizedResource(d)
+	return setResourceAuthorization(d, m.(*client.AggregatedClient), schema.TimeoutDelete)
+}
 
-	// deletion works only by setting authorized to false
-	// because the resource to delete might have had this parameter set to true, we overwrite it
-	authorizedResource.Authorized = converter.Bool(false)
-
-	err := sendAuthorizedResourceToAPI(clients, authorizedResource, projectID, definitionID)
-	if err != nil {
-		return fmt.Errorf("deleting authorized resource: %+v", err)
+func setResourceAuthorization(d *schema.ResourceData, clients *client.AggregatedClient, operation string) error {
+	ref, project, definition := expandAuthorizedResource(d)
+	if operation == schema.TimeoutDelete {
+		ref.Authorized = converter.Bool(false)
 	}
+	target := authorizationTarget{project, *ref.Type, *ref.Id}
+	var confirm func(context.Context) (bool, error)
+	if *ref.Authorized {
+		confirm = func(ctx context.Context) (bool, error) {
+			actual, err := target.findGrant(ctx, clients.BuildClient, definition)
+			return actual != nil && converter.ToBool(actual.Authorized, false), err
+		}
+	}
+	err := target.change(clients.Ctx, d.Timeout(operation), func(ctx context.Context) error {
+		err := sendAuthorizedResourceToAPI(ctx, clients, ref, project, definition)
+		if err == nil && operation != schema.TimeoutDelete {
+			d.SetId(*ref.Id)
+		}
+		return err
+	}, confirm)
+	if err != nil {
+		return fmt.Errorf("setting resource authorization for %s %q: %w", target.kind, target.resource, err)
+	}
+	return nil
+}
 
+func (target authorizationTarget) findGrant(ctx context.Context, api build.Client, definitionID int) (*build.DefinitionResourceReference, error) {
+	var refs *[]build.DefinitionResourceReference
+	var err error
+	if definitionID == 0 {
+		refs, err = api.GetProjectResources(ctx, build.GetProjectResourcesArgs{
+			Project: &target.project,
+			Type:    &target.kind,
+			Id:      &target.resource,
+		})
+	} else {
+		refs, err = api.GetDefinitionResources(ctx, build.GetDefinitionResourcesArgs{
+			Project:      &target.project,
+			DefinitionId: &definitionID,
+		})
+	}
+	if err != nil || refs == nil {
+		return nil, err
+	}
+	for _, ref := range *refs {
+		if ref.Id != nil && ref.Type != nil && strings.EqualFold(*ref.Id, target.resource) && strings.EqualFold(*ref.Type, target.kind) {
+			return &ref, nil
+		}
+	}
+	return nil, nil
+}
+
+func resourceResourceAuthorizationRead(d *schema.ResourceData, m interface{}) error {
+	clients := m.(*client.AggregatedClient)
+	expected, projectID, definitionID := expandAuthorizedResource(d)
+	target := authorizationTarget{projectID, *expected.Type, *expected.Id}
+	actual, err := target.findGrant(clients.Ctx, clients.BuildClient, definitionID)
+	if err != nil {
+		if utils.ResponseWasNotFound(err) {
+			d.SetId("")
+			return nil
+		}
+		return err
+	}
+	if actual == nil {
+		// Azure DevOps omits revoked grants from the list. An explicit false
+		// authorization is already in its requested state in that case.
+		if *expected.Authorized {
+			d.SetId("")
+		}
+		return nil
+	}
+	flattenAuthorizedResource(d, actual, projectID, definitionID)
 	return nil
 }
 
@@ -184,8 +175,7 @@ func expandAuthorizedResource(d *schema.ResourceData) (*build.DefinitionResource
 	return &resourceRef, d.Get("project_id").(string), d.Get("definition_id").(int)
 }
 
-func sendAuthorizedResourceToAPI(clients *client.AggregatedClient, resourceRef *build.DefinitionResourceReference, projectID string, definitionID int) error {
-	ctx := context.Background()
+func sendAuthorizedResourceToAPI(ctx context.Context, clients *client.AggregatedClient, resourceRef *build.DefinitionResourceReference, projectID string, definitionID int) error {
 	var err error
 	if definitionID == 0 {
 		_, err = clients.BuildClient.AuthorizeProjectResources(ctx, build.AuthorizeProjectResourcesArgs{

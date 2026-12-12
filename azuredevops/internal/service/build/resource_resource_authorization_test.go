@@ -72,7 +72,7 @@ var tests = []struct {
 	{
 		Name: "Create project resource authorizations",
 		MockedFunction: func(mr *azdosdkmocks.MockBuildClientMockRecorder, clients *client.AggregatedClient) *gomock.Call {
-			return mr.AuthorizeProjectResources(clients.Ctx, projectResourcesArgsAuthorized)
+			return mr.AuthorizeProjectResources(gomock.Any(), projectResourcesArgsAuthorized)
 		},
 		FunctionUnderTest: func(clients *client.AggregatedClient, r *schema.Resource, resourceData *schema.ResourceData) error {
 			return r.Create(resourceData, clients)
@@ -82,7 +82,7 @@ var tests = []struct {
 		Name:         "Create pipeline resource authorizations",
 		DefinitionID: definitionID,
 		MockedFunction: func(mr *azdosdkmocks.MockBuildClientMockRecorder, clients *client.AggregatedClient) *gomock.Call {
-			return mr.AuthorizeDefinitionResources(clients.Ctx, definitionResourcesArgsAuthorized)
+			return mr.AuthorizeDefinitionResources(gomock.Any(), definitionResourcesArgsAuthorized)
 		},
 		FunctionUnderTest: func(clients *client.AggregatedClient, r *schema.Resource, resourceData *schema.ResourceData) error {
 			return r.Create(resourceData, clients)
@@ -91,7 +91,7 @@ var tests = []struct {
 	{
 		Name: "Create project resource authorizations",
 		MockedFunction: func(mr *azdosdkmocks.MockBuildClientMockRecorder, clients *client.AggregatedClient) *gomock.Call {
-			return mr.AuthorizeProjectResources(clients.Ctx, projectResourcesArgsAuthorized)
+			return mr.AuthorizeProjectResources(gomock.Any(), projectResourcesArgsAuthorized)
 		},
 		FunctionUnderTest: func(clients *client.AggregatedClient, r *schema.Resource, resourceData *schema.ResourceData) error {
 			return r.Update(resourceData, clients)
@@ -101,7 +101,7 @@ var tests = []struct {
 		Name:         "Create pipeline resource authorizations",
 		DefinitionID: definitionID,
 		MockedFunction: func(mr *azdosdkmocks.MockBuildClientMockRecorder, clients *client.AggregatedClient) *gomock.Call {
-			return mr.AuthorizeDefinitionResources(clients.Ctx, definitionResourcesArgsAuthorized)
+			return mr.AuthorizeDefinitionResources(gomock.Any(), definitionResourcesArgsAuthorized)
 		},
 		FunctionUnderTest: func(clients *client.AggregatedClient, r *schema.Resource, resourceData *schema.ResourceData) error {
 			return r.Update(resourceData, clients)
@@ -136,7 +136,7 @@ var tests = []struct {
 	{
 		Name: "Delete project resource authorizations",
 		MockedFunction: func(mr *azdosdkmocks.MockBuildClientMockRecorder, clients *client.AggregatedClient) *gomock.Call {
-			return mr.AuthorizeProjectResources(clients.Ctx, build.AuthorizeProjectResourcesArgs{
+			return mr.AuthorizeProjectResources(gomock.Any(), build.AuthorizeProjectResourcesArgs{
 				Resources: &[]build.DefinitionResourceReference{resourceReferenceNotAuthorized},
 				Project:   &projectID,
 			})
@@ -149,7 +149,7 @@ var tests = []struct {
 		Name:         "Delete pipeline resource authorizations",
 		DefinitionID: definitionID,
 		MockedFunction: func(mr *azdosdkmocks.MockBuildClientMockRecorder, clients *client.AggregatedClient) *gomock.Call {
-			return mr.AuthorizeDefinitionResources(clients.Ctx, build.AuthorizeDefinitionResourcesArgs{
+			return mr.AuthorizeDefinitionResources(gomock.Any(), build.AuthorizeDefinitionResourcesArgs{
 				Resources:    &[]build.DefinitionResourceReference{resourceReferenceNotAuthorized},
 				Project:      &projectID,
 				DefinitionId: &definitionID,

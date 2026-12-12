@@ -7,12 +7,13 @@ description: |-
 
 # azuredevops_pipeline_authorization
 
-Manage pipeline access permissions to resources.
+Manage which pipelines can use a protected resource. To let a group create pipelines, set `CreateBuildDefinition` on the relevant folder with `azuredevops_build_folder_permissions`.
 
 ~> **Note** This resource is a replacement for `azuredevops_resource_authorization`.  Pipeline authorizations managed by `azuredevops_resource_authorization` can also be managed by this resource.
 
 ~> **Note** If both "All Pipeline Authorization" and "Custom Pipeline Authorization" are configured, "All Pipeline Authorization" has higher priority.
 
+If Azure DevOps reports a missing resource or insufficient administrator permissions, check the project, resource ID and the Terraform identity's permission to manage pipeline access to that resource. The provider returns the API error without changing role assignments.
 
 ## Example Usage
 
@@ -117,6 +118,8 @@ The following arguments are supported:
 No attributes are exported
 
 ## Timeouts
+
+Within one provider process, changes to the same resource run one at a time. The timeout covers waiting for earlier changes, retrying transient `TF400898` errors and, on creation, waiting for Azure DevOps to return the requested grant. Once Azure DevOps accepts the write, the provider uses read requests to confirm it.
 
 The `timeouts` block allows you to specify [timeouts](https://developer.hashicorp.com/terraform/language/resources/syntax#operation-timeouts) for certain actions:
 

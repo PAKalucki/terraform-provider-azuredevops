@@ -10,7 +10,6 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/pipelinepermissions"
@@ -149,252 +148,110 @@ func ResourcePipelineAuthorization() *schema.Resource {
 	}
 }
 
+func pipelineAuthorizationFromData(d *schema.ResourceData) pipelineAuthorizationId {
+	id := pipelineAuthorizationId{
+		projectId:  d.Get("project_id").(string),
+		typ:        d.Get("type").(string),
+		resourceId: d.Get("resource_id").(string),
+	}
+	if project := d.Get("pipeline_project_id").(string); project != "" {
+		id.pipelineProjectId = &project
+	}
+	if pipeline := d.Get("pipeline_id").(int); pipeline != 0 {
+		id.pipelineId = &pipeline
+	}
+	return id
+}
+
+func (id pipelineAuthorizationId) target() authorizationTarget {
+	target := authorizationTarget{id.projectId, id.typ, id.resourceId}
+	if id.pipelineProjectId != nil {
+		target.project = *id.pipelineProjectId
+	}
+	if strings.EqualFold(id.typ, "repository") {
+		target.resource = id.projectId + "." + id.resourceId
+	}
+	return target
+}
+
+func (id pipelineAuthorizationId) granted(ctx context.Context, api pipelinepermissions.Client) (bool, error) {
+	target := id.target()
+	resp, err := api.GetPipelinePermissionsForResource(ctx, pipelinepermissions.GetPipelinePermissionsForResourceArgs{
+		Project:      &target.project,
+		ResourceType: &target.kind,
+		ResourceId:   &target.resource,
+	})
+	if err != nil || resp == nil {
+		return false, err
+	}
+	if id.pipelineId == nil {
+		return resp.AllPipelines != nil && converter.ToBool(resp.AllPipelines.Authorized, false), nil
+	}
+	if resp.Pipelines != nil {
+		for _, grant := range *resp.Pipelines {
+			if grant.Id != nil && *grant.Id == *id.pipelineId {
+				return converter.ToBool(grant.Authorized, false), nil
+			}
+		}
+	}
+	return false, nil
+}
+
 func resourcePipelineAuthorizationCreateUpdate(d *schema.ResourceData, m interface{}) error {
-	clients := m.(*client.AggregatedClient)
-	projectId := d.Get("project_id").(string)
-	pipelineProjectId := projectId
-	if d.Get("pipeline_project_id").(string) != "" {
-		pipelineProjectId = d.Get("pipeline_project_id").(string)
-	}
+	return setPipelineAuthorization(d, m.(*client.AggregatedClient), true)
+}
 
-	resType := d.Get("type").(string)
-	resId := d.Get("resource_id").(string)
+func resourcePipelineAuthorizationDelete(d *schema.ResourceData, m interface{}) error {
+	return setPipelineAuthorization(d, m.(*client.AggregatedClient), false)
+}
 
-	if strings.EqualFold(resType, "repository") {
-		resId = projectId + "." + resId
-	}
-
-	pipePermissionParams := pipelinepermissions.UpdatePipelinePermisionsForResourceArgs{
-		Project:      &pipelineProjectId,
-		ResourceType: &resType,
-		ResourceId:   &resId,
-	}
-
-	if v, ok := d.GetOk("pipeline_id"); ok {
-		pipePermissionParams.ResourceAuthorization = &pipelinepermissions.ResourcePipelinePermissions{
-			Pipelines: &[]pipelinepermissions.PipelinePermission{{
-				Authorized: converter.ToPtr(true),
-				Id:         converter.ToPtr(v.(int)),
-			}},
-		}
+func setPipelineAuthorization(d *schema.ResourceData, clients *client.AggregatedClient, authorized bool) error {
+	id := pipelineAuthorizationFromData(d)
+	target := id.target()
+	grant := &pipelinepermissions.ResourcePipelinePermissions{}
+	if id.pipelineId != nil {
+		grant.Pipelines = &[]pipelinepermissions.PipelinePermission{{Id: id.pipelineId, Authorized: &authorized}}
 	} else {
-		pipePermissionParams.ResourceAuthorization = &pipelinepermissions.ResourcePipelinePermissions{
-			AllPipelines: &pipelinepermissions.Permission{
-				Authorized: converter.ToPtr(true),
-			},
-		}
+		grant.AllPipelines = &pipelinepermissions.Permission{Authorized: &authorized}
 	}
 
-	_, err := clients.PipelinePermissionsClient.UpdatePipelinePermisionsForResource(
-		clients.Ctx,
-		pipePermissionParams,
-	)
+	timeout := d.Timeout(schema.TimeoutDelete)
+	var confirm func(context.Context) (bool, error)
+	if authorized {
+		timeout = d.Timeout(schema.TimeoutCreate)
+		confirm = func(ctx context.Context) (bool, error) {
+			return id.granted(ctx, clients.PipelinePermissionsClient)
+		}
+	}
+	err := target.change(clients.Ctx, timeout, func(ctx context.Context) error {
+		_, err := clients.PipelinePermissionsClient.UpdatePipelinePermisionsForResource(ctx, pipelinepermissions.UpdatePipelinePermisionsForResourceArgs{
+			Project:               &target.project,
+			ResourceType:          &target.kind,
+			ResourceId:            &target.resource,
+			ResourceAuthorization: grant,
+		})
+		if err == nil && authorized {
+			d.SetId(id.id())
+		}
+		return err
+	}, confirm)
 	if err != nil {
-		return fmt.Errorf("creating authorized resource: %+v", err)
+		return fmt.Errorf("setting pipeline authorization for %s %q: %w", id.typ, id.resourceId, err)
 	}
-
-	// ensure authorization is complete
-	stateConf := &retry.StateChangeConf{
-		ContinuousTargetOccurence: 1,
-		Delay:                     5 * time.Second,
-		MinTimeout:                10 * time.Second,
-		Pending:                   []string{"waiting"},
-		Target:                    []string{"succeed", "failed"},
-		Refresh:                   checkPipelineAuthorization(clients, d, pipePermissionParams),
-		Timeout:                   d.Timeout(schema.TimeoutCreate),
-	}
-
-	if _, err := stateConf.WaitForStateContext(clients.Ctx); err != nil {
-		return fmt.Errorf("waiting for pipeline authorization ready. %v ", err)
-	}
-
-	if d.IsNewResource() {
-		id := pipelineAuthorizationId{
-			projectId:  projectId,
-			typ:        resType,
-			resourceId: d.Get("resource_id").(string),
-			pipelineId: nil,
-		}
-		if v := d.Get("pipeline_project_id").(string); v != "" {
-			id.pipelineProjectId = &v
-		}
-		if v := d.Get("pipeline_id").(int); v != 0 {
-			id.pipelineId = &v
-		}
-		d.SetId(id.id())
-	}
-
-	return resourcePipelineAuthorizationRead(d, m)
+	return nil
 }
 
 func resourcePipelineAuthorizationRead(d *schema.ResourceData, m interface{}) error {
 	clients := m.(*client.AggregatedClient)
-	projectId := d.Get("project_id").(string)
-	pipelineProjectId := projectId
-	if d.Get("pipeline_project_id").(string) != "" {
-		pipelineProjectId = d.Get("pipeline_project_id").(string)
+	id := pipelineAuthorizationFromData(d)
+	granted, err := id.granted(clients.Ctx, clients.PipelinePermissionsClient)
+	if err != nil && !utils.ResponseWasNotFound(err) {
+		return fmt.Errorf("reading pipeline authorization: %w", err)
 	}
-
-	resType := d.Get("type").(string)
-	resId := d.Get("resource_id").(string)
-
-	if strings.EqualFold(resType, "repository") {
-		resId = projectId + "." + resId
-	}
-
-	resp, err := clients.PipelinePermissionsClient.GetPipelinePermissionsForResource(clients.Ctx,
-		pipelinepermissions.GetPipelinePermissionsForResourceArgs{
-			Project:      &pipelineProjectId,
-			ResourceType: &resType,
-			ResourceId:   &resId,
-		},
-	)
-	if err != nil {
-		if utils.ResponseWasNotFound(err) {
-			d.SetId("")
-			return nil
-		}
-		return fmt.Errorf("%+v", err)
-	}
-
-	if resp == nil || resp.Pipelines == nil || (resp.AllPipelines == nil && len(*resp.Pipelines) == 0) {
+	// A missing grant is drift. Clearing pipeline_id instead would turn a
+	// pipeline-specific deletion into a request to revoke all pipelines.
+	if !granted {
 		d.SetId("")
-		return nil
 	}
-
-	var typ, resourceId string
-	if resp.Resource != nil {
-		if resp.Resource.Type != nil {
-			typ = *resp.Resource.Type
-		}
-		if resp.Resource.Id != nil {
-			resourceId = *resp.Resource.Id
-		}
-	}
-	d.Set("type", typ)
-	d.Set("resource_id", resourceId)
-
-	if strings.EqualFold(*resp.Resource.Type, "repository") {
-		resIds := strings.Split(*resp.Resource.Id, ".")
-		if len(resIds) == 2 {
-			d.Set("resource_id", resIds[1])
-		}
-	}
-
-	if resp.Pipelines != nil && len(*resp.Pipelines) > 0 {
-		exist := false
-		for _, pipe := range *resp.Pipelines {
-			if *pipe.Id == d.Get("pipeline_id").(int) {
-				exist = true
-			}
-		}
-		if !exist {
-			d.Set("pipeline_id", nil)
-		}
-	}
-
 	return nil
-}
-
-func resourcePipelineAuthorizationDelete(d *schema.ResourceData, m interface{}) error {
-	clients := m.(*client.AggregatedClient)
-	projectId := d.Get("project_id").(string)
-	pipelineProjectId := projectId
-	if d.Get("pipeline_project_id").(string) != "" {
-		pipelineProjectId = d.Get("pipeline_project_id").(string)
-	}
-
-	resType := d.Get("type").(string)
-	resId := d.Get("resource_id").(string)
-
-	if strings.EqualFold(resType, "repository") {
-		resId = projectId + "." + resId
-	}
-
-	pipePermissionParams := pipelinepermissions.UpdatePipelinePermisionsForResourceArgs{
-		Project:      &pipelineProjectId,
-		ResourceType: &resType,
-		ResourceId:   &resId,
-	}
-
-	if v, ok := d.GetOk("pipeline_id"); ok {
-		pipePermissionParams.ResourceAuthorization = &pipelinepermissions.ResourcePipelinePermissions{
-			Pipelines: &[]pipelinepermissions.PipelinePermission{{
-				Authorized: converter.ToPtr(false),
-				Id:         converter.ToPtr(v.(int)),
-			}},
-		}
-	} else {
-		pipePermissionParams.ResourceAuthorization = &pipelinepermissions.ResourcePipelinePermissions{
-			AllPipelines: &pipelinepermissions.Permission{
-				Authorized: converter.ToPtr(false),
-			},
-		}
-	}
-
-	_, err := clients.PipelinePermissionsClient.UpdatePipelinePermisionsForResource(
-		clients.Ctx,
-		pipePermissionParams)
-	if err != nil {
-		return fmt.Errorf("deleting authorized resource: %+v", err)
-	}
-
-	return nil
-}
-
-func checkPipelineAuthorization(clients *client.AggregatedClient, d *schema.ResourceData, params pipelinepermissions.UpdatePipelinePermisionsForResourceArgs) retry.StateRefreshFunc {
-	return func() (interface{}, string, error) {
-		projectId := d.Get("project_id").(string)
-		resourceType := d.Get("type").(string)
-		resourceId := d.Get("resource_id").(string)
-		pipelineProjectId := projectId
-		if d.Get("pipeline_project_id").(string) != "" {
-			pipelineProjectId = d.Get("pipeline_project_id").(string)
-		}
-
-		if strings.EqualFold(resourceType, "repository") {
-			resourceId = projectId + "." + resourceId
-		}
-
-		resp, err := clients.PipelinePermissionsClient.GetPipelinePermissionsForResource(clients.Ctx,
-			pipelinepermissions.GetPipelinePermissionsForResourceArgs{
-				Project:      &pipelineProjectId,
-				ResourceType: &resourceType,
-				ResourceId:   &resourceId,
-			},
-		)
-		if err != nil {
-			return nil, "failed", err
-		}
-
-		// check pipeline authorization if pipeline_id exist
-		if pipeId, ok := d.GetOk("pipeline_id"); ok {
-			if resp.Pipelines != nil && len(*resp.Pipelines) > 0 {
-				for _, pipe := range *resp.Pipelines {
-					if *pipe.Id == pipeId.(int) {
-						return resp, "succeed", err
-					}
-				}
-				// reapply for authorization
-				_, err = clients.PipelinePermissionsClient.UpdatePipelinePermisionsForResource(
-					clients.Ctx,
-					params,
-				)
-				return nil, "waiting", err
-			}
-		} else {
-			// check all pipeline authorization
-			if resp.AllPipelines != nil && resp.AllPipelines.Authorized != nil && *resp.AllPipelines.Authorized {
-				return resp, "succeed", err
-			}
-			// reapply for authorization
-			_, err = clients.PipelinePermissionsClient.UpdatePipelinePermisionsForResource(
-				clients.Ctx,
-				params,
-			)
-			return nil, "waiting", err
-		}
-
-		return resp, "succeed", nil
-	}
 }
