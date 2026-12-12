@@ -2,25 +2,14 @@
 
 set -euo pipefail
 
-. $(dirname $0)/commons.sh
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$REPO_ROOT"
+SOURCE_DIR="$REPO_ROOT"
 
 MOCK_PKG_NAME="azdosdkmocks"
 
-
-function install_gomock() {
-    info "Installing GoMock tools"
-    (
-        go install go.uber.org/mock/mockgen@latest
-    )
-}
-
-function check_gomock() {
-    info "Checking if GoMock tools are installed"
-    (
-        if ! [ -x "$(command -v mockgen)" ]; then
-            install_gomock
-        fi
-    )
+function info() {
+    printf '==> %s\n' "$*"
 }
 
 function generate_single_mock_client() {
@@ -28,28 +17,27 @@ function generate_single_mock_client() {
 
     # This is a nice trick to get the last element of a string that is delimited by the '/' character
     #   https://stackoverflow.com/questions/3162385/how-to-split-a-string-in-shell-and-get-the-last-field
-    PACKAGE_NAME_SIMPLE=$(echo ${1##*/})
+    PACKAGE_NAME_SIMPLE=${1##*/}
 
     # the generated file needs a unique name, so we can incorporate the package from which it is sourced
     OUTPUT_FILE="${PACKAGE_NAME_SIMPLE}_sdk_mock.go"
 
     # the prefix of the mock, used to give the generated mock a unique name
-    MOCK_PREFIX="$(tr '[:lower:]' '[:upper:]' <<< ${PACKAGE_NAME_SIMPLE:0:1})${PACKAGE_NAME_SIMPLE:1}"
+    MOCK_PREFIX="$(tr '[:lower:]' '[:upper:]' <<< "${PACKAGE_NAME_SIMPLE:0:1}")${PACKAGE_NAME_SIMPLE:1}"
     MOCK_NAME="Mock${MOCK_PREFIX}${2}"
 
     OUTPUT_DIR="$SOURCE_DIR/$MOCK_PKG_NAME"
     mkdir -p "$OUTPUT_DIR"
 
     info "Generating mock client: $MOCK_NAME"
-    mockgen \
-        -package $MOCK_PKG_NAME \
+    # Use the GoMock version selected by go.mod.
+    if go run -mod=mod go.uber.org/mock/mockgen \
+        -package "$MOCK_PKG_NAME" \
         -destination "$OUTPUT_DIR/$OUTPUT_FILE" \
         -mock_names "$2=$MOCK_NAME" \
         -write_command_comment=false \
         --build_flags=--mod=mod \
-        $1 $2
-
-    if [ $? -eq 0 ]
+        "$1" "$2"
     then
         info "$MOCK_NAME generated successfully"
     else
@@ -76,7 +64,6 @@ function generate_mock_clients() {
 }
 
 function generate_mocks() {
-    check_gomock
     generate_mock_clients
     info "Mocks generated successfully"
 }

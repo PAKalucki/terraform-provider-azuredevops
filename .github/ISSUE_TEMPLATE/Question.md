@@ -1,15 +1,21 @@
 ---
-name: 💬 Question
-about: If you have a question, please check out our other community resources!
-
+name: Question
+about: Ask about using or contributing to this community fork.
 ---
 
-Issues on GitHub are intended to be related to bugs or feature requests with provider codebase,
-so we recommend using our other community resources instead of asking here 👍.
+### Question
 
----
+<!-- Check README.md and docs/contributing.md first. -->
 
-If you have a support request or question please submit them to one of these resources:
+### Environment
 
-* [Terraform community resources](https://www.terraform.io/docs/extend/community/index.html)
-* [HashiCorp support](https://support.hashicorp.com) (Terraform Enterprise customers)
+<!-- Include Terraform version, provider source address and provider version. -->
+
+### Relevant configuration
+
+```hcl
+# Include only the configuration needed to explain the question.
+# Remove credentials and private information.
+```
+
+<!-- Report security vulnerabilities through SECURITY.md instead of a public issue. -->

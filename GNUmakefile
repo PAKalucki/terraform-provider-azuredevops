@@ -1,9 +1,6 @@
-TEST?=$$(go list ./azuredevops/internal/acceptancetests |grep -v 'vendor')
-UNITTEST?=$$(go list ./... |grep -v 'vendor')
-WEBSITE_REPO=github.com/hashicorp/terraform-website
-PKG_NAME=azuredevops
-TESTTIMEOUT=180m
-TESTTAGS=all
+TEST?=./azuredevops/internal/acceptancetests
+TESTTIMEOUT?=120m
+TESTTAGS?=all
 
 ifeq ($(GOPATH),)
 	GOPATH:=$(shell go env GOPATH)
@@ -18,14 +15,13 @@ default: build
 tools:
 	@echo "==> installing required tooling..."
 	go install github.com/client9/misspell/cmd/misspell@latest
-	go install github.com/bflad/tfproviderlint/cmd/tfproviderlint@latest
 	go install github.com/bflad/tfproviderdocs@latest
 	go install github.com/katbyte/terrafmt@v0.5.7
 	go install mvdan.cc/gofumpt@latest
 	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b "$(GOPATH)/bin" v2.12.0
 
-build: fmtcheck depscheck
-	go install
+build: fmtcheck
+	go build -o ./bin/terraform-provider-azuredevops .
 
 fmt:
 	@echo "==> Fixing source code with gofmt..."
@@ -62,21 +58,22 @@ lint:
 test: fmtcheck
 	go test -v ./...
 
+test-workload-identity: fmtcheck
+	go test -tags resource_serviceendpoint_workload_identity ./...
+
 testacc: fmtcheck
 	@echo "==> Sourcing .env file if available"
 	if [ -f .env ]; then set -o allexport; . ./.env; set +o allexport; fi; \
-	TF_ACC=1 go test -tags "$(TESTTAGS)" $(TEST) -v $(TESTARGS) -timeout 120m
+	TF_ACC=1 go test -tags "$(TESTTAGS)" $(TEST) -v $(TESTARGS) -timeout $(TESTTIMEOUT)
 
 test-compile:
 	@if [ "$(TEST)" = "./..." ]; then \
 		echo "ERROR: Set TEST to a specific package. For example,"; \
-		echo "  make test-compile TEST=./$(PKG_NAME)"; \
+		echo "  make test-compile TEST=./azuredevops/internal/acceptancetests"; \
 		exit 1; \
 	fi
-	go test -c $(TEST) $(TESTARGS)
-
-install:
-	./scripts/build.sh --SkipTests --Install
+	mkdir -p bin
+	go test -c -tags "$(TESTTAGS)" -o ./bin/acceptance.test $(TEST) $(TESTARGS)
 
 depscheck:
 	@echo "==> Checking source code with go mod tidy..."
@@ -89,39 +86,17 @@ depscheck:
 		(echo; echo "Unexpected difference in vendor/ directory. Run 'go mod vendor' command or revert any go.mod/go.sum/vendor changes and commit."; exit 1)
 
 vet:
-	@echo "go vet ."
-	@go vet $$(go list ./... | grep -v vendor/) ; if [ $$? -eq 1 ]; then \
-		echo ""; \
-		echo "Vet found suspicious constructs. Please check the reported constructs"; \
-		echo "and fix them if necessary before submitting the code for review."; \
-		exit 1; \
-	fi
+	go vet ./...
 
-ci: depscheck lint test website-lint
-
-website:
-ifeq (,$(wildcard $(GOPATH)/src/$(WEBSITE_REPO)))
-	echo "$(WEBSITE_REPO) not found in your GOPATH (necessary for layouts and assets), get-ting..."
-	git clone https://$(WEBSITE_REPO) $(GOPATH)/src/$(WEBSITE_REPO)
-endif
-	@$(MAKE) -C $(GOPATH)/src/$(WEBSITE_REPO) website-provider PROVIDER_PATH=$(shell pwd) PROVIDER_NAME=$(PKG_NAME)
+ci: depscheck lint test test-workload-identity terrafmt-check
 
 website-lint:
 	@echo "==> Checking website against linters..."
 	@misspell -error -source=text website/
 	@echo "==> Checking documentation for errors..."
 	@tfproviderdocs check -provider-name=azuredevops
-#-require-resource-subcategory \
-#		-allowed-resource-subcategories-file website/allowed-subcategories
-
-website-test:
-ifeq (,$(wildcard $(GOPATH)/src/$(WEBSITE_REPO)))
-	echo "$(WEBSITE_REPO) not found in your GOPATH (necessary for layouts and assets), get-ting..."
-	git clone https://$(WEBSITE_REPO) $(GOPATH)/src/$(WEBSITE_REPO)
-endif
-	@$(MAKE) -C $(GOPATH)/src/$(WEBSITE_REPO) website-provider-test PROVIDER_PATH=$(shell pwd) PROVIDER_NAME=$(PKG_NAME)
 
 scaffold-website:
 	./scripts/scaffold-website.sh
 
-.PHONY: build test testacc vet fmt fmtcheck lint tools test-compile website website-lint website-test
+.PHONY: default tools build fmt fumpt fmtcheck terrafmt terrafmt-check lint test test-workload-identity testacc test-compile depscheck vet ci website-lint scaffold-website

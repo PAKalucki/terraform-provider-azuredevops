@@ -29,5 +29,7 @@ dist
 #GoLand Editor configuration
 .idea
 .fleet
+.vscode/
+.devcontainer/
 
 .DS_Store

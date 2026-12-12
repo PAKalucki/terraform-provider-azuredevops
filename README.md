@@ -10,7 +10,7 @@ This fork includes:
 
 ## Installation and migration
 
-The provider address for this fork is `pakalucki/azuredevops`. Registry publication is a separate step; a GitHub fork alone does not make the provider installable from the Registry. Until a release is published, build locally and use a development override as described in [contributing](docs/contributing.md).
+The provider address for this fork is `pakalucki/azuredevops`. Signed archives are available from [GitHub Releases](https://github.com/PAKalucki/terraform-provider-azuredevops/releases). Terraform Registry onboarding is still pending. For local development, build the provider and use a development override as described in [contributing](docs/contributing.md).
 
 See the [migration guide](docs/fork-migration.md) before switching an existing state. Resource names retain the `azuredevops_` prefix. Terraform 1.11 or later is required for write-only inputs; build requirements are specified in `go.mod`.
 
@@ -21,6 +21,7 @@ See the [migration guide](docs/fork-migration.md) before switching an existing s
 - [Sharing service connections](website/docs/r/serviceendpoint_project_permissions.html.markdown)
 - [Contributing and testing](docs/contributing.md)
 - [Acceptance results and test limits](docs/acceptance-2026-12-12.md)
+- [Release history](CHANGELOG.md)
 
 ## Ownership and licensing
 
