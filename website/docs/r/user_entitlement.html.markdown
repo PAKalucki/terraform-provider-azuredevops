@@ -29,7 +29,9 @@ resource "azuredevops_user_entitlement" "example" {
 
 * `licensing_source` - (Optional) The source of the licensing (e.g. Account. MSDN etc.) Valid values: `account` (Default), `auto`, `msdn`, `none`, `profile`, `trial`
 
-~> **NOTE:** A user can only be referenced by it's `principal_name` or by the combination of `origin_id` and `origin`.
+Specify either `principal_name` alone or both `origin_id` and `origin`. For a Microsoft Entra user, use the user object ID in the directory connected to the organization and set `origin = "aad"`.
+
+The Azure DevOps caller must be able to read and manage user entitlements. A failed authorization check during refresh returns an error and keeps the entitlement in state. If the caller is a service principal, check its own permissions to invite external users. For error 5102, verify guest provisioning and invitation permissions. For error 5107, verify that the user still exists in the connected directory and the principal name is current.
 
 ## Attributes Reference
 
@@ -54,7 +56,7 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 ## Import
 
-This resource allows importing by the UUID of a user entitlement or by using the principal name of a user who owns the entitlement.
+Import by entitlement UUID or by a principal name that resolves to one Azure DevOps user. Use the UUID if the name is ambiguous. A Graph descriptor and an Entra object ID are different identifiers.
 
 ```sh
 terraform import azuredevops_user_entitlement.example "00000000-0000-0000-0000-000000000000"

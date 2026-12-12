@@ -69,7 +69,7 @@ func dataIdentitySourceUserRead(ctx context.Context, d *schema.ResourceData, m i
 	clients := m.(*client.AggregatedClient)
 	descriptor := d.Get("descriptor").(string)
 
-	user, err := clients.GraphClient.GetUser(clients.Ctx, graph.GetUserArgs{
+	user, err := clients.GraphClient.GetUser(ctx, graph.GetUserArgs{
 		UserDescriptor: converter.String(descriptor),
 	})
 	if err != nil {
@@ -79,8 +79,11 @@ func dataIdentitySourceUserRead(ctx context.Context, d *schema.ResourceData, m i
 		return diag.FromErr(fmt.Errorf("Reading User: %+v", err))
 	}
 
-	if user == nil {
-		return diag.Errorf(" User does not exist with descriptor: %s", descriptor)
+	if user == nil || user.Descriptor == nil || *user.Descriptor == "" {
+		return diag.Errorf("No user descriptor returned for %s", descriptor)
+	}
+	if user.SubjectKind != nil && *user.SubjectKind != "user" {
+		return diag.Errorf("Descriptor %s identifies a %s, expected a user", descriptor, *user.SubjectKind)
 	}
 
 	d.SetId(*user.Descriptor)

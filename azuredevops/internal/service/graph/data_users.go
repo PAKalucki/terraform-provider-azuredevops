@@ -5,11 +5,13 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/ahmetb/go-linq"
@@ -163,15 +165,20 @@ func dataUsersReadContext(ctx context.Context, d *schema.ResourceData, m interfa
 		return diag.FromErr(err)
 	}
 
-	var descriptors []string
-	linq.From(users).
-		SelectT(
-			func(x interface{}) string {
-				item := x.(map[string]interface{})
-				return item["descriptor"].(string)
-			},
-		).
-		ToSlice(&descriptors)
+	var diags diag.Diagnostics
+	descriptors := make([]string, 0, len(users))
+	for _, item := range users {
+		user := item.(map[string]interface{})
+		descriptor := user["descriptor"].(string)
+		descriptors = append(descriptors, descriptor)
+		if user["id"] == nil {
+			diags = append(diags, diag.Diagnostic{
+				Severity: diag.Warning,
+				Summary:  fmt.Sprintf("No storage key for ACS service identity %s", descriptor),
+				Detail:   "The user is included with an empty id. Use subject_types to restrict the query to the identity types you need.",
+			})
+		}
+	}
 
 	h := sha1.New()
 	if _, err := h.Write([]byte(strings.Join(descriptors, "-"))); err != nil {
@@ -182,7 +189,7 @@ func dataUsersReadContext(ctx context.Context, d *schema.ResourceData, m interfa
 		return diag.FromErr(fmt.Errorf("Error setting `users`: %+v", err))
 	}
 
-	return nil
+	return diags
 }
 
 func getUserHash(v interface{}) int {
@@ -238,7 +245,7 @@ func getUsersWithContinuationToken(ctx context.Context, clients *client.Aggregat
 	}
 
 	continuationToken = ""
-	if response.ContinuationToken != nil && (*response.ContinuationToken)[0] != "" {
+	if response.ContinuationToken != nil && len(*response.ContinuationToken) > 0 {
 		continuationToken = (*response.ContinuationToken)[0]
 	}
 
@@ -247,43 +254,45 @@ func getUsersWithContinuationToken(ctx context.Context, clients *client.Aggregat
 
 func addStorageKeyAsId(ctx context.Context, clients *client.AggregatedClient, users []interface{}, numWorkers int) error {
 	userQueue := make(chan map[string]interface{}, len(users))
-	errChan := make(chan error)
-
-	var wg sync.WaitGroup
-
-	for i := 0; i < numWorkers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for user := range userQueue {
-				storageKey, err := clients.GraphClient.GetStorageKey(ctx, graph.GetStorageKeyArgs{
-					SubjectDescriptor: converter.String(user["descriptor"].(string)),
-				})
-				if err != nil {
-					errChan <- err
-					return
-				}
-				user["id"] = storageKey.Value.String()
-			}
-		}()
-	}
-
-	for _, user := range users {
-		userQueue <- user.(map[string]interface{})
+	for _, item := range users {
+		user := item.(map[string]interface{})
+		if descriptor, _ := user["descriptor"].(string); descriptor == "" {
+			return fmt.Errorf("listing users: missing user descriptor")
+		}
+		userQueue <- user
 	}
 	close(userQueue)
 
-	done := make(chan bool)
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-
-	select {
-	case err := <-errChan:
-		return err
-	case <-done:
+	// Stop scheduling work on the first failure and join all workers before
+	// reading the maps they populate or returning a diagnostic.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var wg sync.WaitGroup
+	for range min(max(numWorkers, 1), len(users)) {
+		wg.Go(func() {
+			for user := range userQueue {
+				if ctx.Err() != nil {
+					return
+				}
+				descriptor := user["descriptor"].(string)
+				key, err := clients.GraphClient.GetStorageKey(ctx, graph.GetStorageKeyArgs{
+					SubjectDescriptor: converter.String(descriptor),
+				})
+				if err != nil {
+					if strings.HasPrefix(descriptor, "acs.") && utils.ResponseWasStatusCode(err, http.StatusNotFound) {
+						continue
+					}
+					cancel(fmt.Errorf("reading storage key for descriptor %s: %w", descriptor, err))
+					return
+				}
+				if key == nil || key.Value == nil {
+					cancel(fmt.Errorf("missing storage key for descriptor %s", descriptor))
+					return
+				}
+				user["id"] = key.Value.String()
+			}
+		})
 	}
-
-	return nil
+	wg.Wait()
+	return context.Cause(ctx)
 }

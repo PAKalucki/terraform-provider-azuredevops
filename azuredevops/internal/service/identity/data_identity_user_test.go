@@ -14,6 +14,8 @@ import (
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azdosdkmocks"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/identity"
 	"github.com/stretchr/testify/require"
@@ -79,4 +81,27 @@ func setUpMockReadIdentities(identityClient *azdosdkmocks.MockIdentityClient, ct
 		SearchFilter: &searchFilter,
 	}
 	identityClient.EXPECT().ReadIdentities(ctx, expectedArgs).Return(identities, err)
+}
+
+func TestIdentityUserIndirectMembership(t *testing.T) {
+	for _, users := range []*[]identity.Identity{nil, {}, {{Properties: nil}}, {{IsContainer: converter.Bool(true), Properties: map[string]interface{}{"Mail": map[string]interface{}{"$value": "user@example.com"}}}}} {
+		api := azdosdkmocks.NewMockIdentityClient(gomock.NewController(t))
+		clients := &client.AggregatedClient{Ctx: context.Background(), IdentityClient: api}
+		d := schema.TestResourceDataRaw(t, DataIdentityUser().Schema, map[string]interface{}{"name": "user@example.com", "search_filter": "MailAddress"})
+		setUpMockReadIdentities(api, clients.Ctx, "user@example.com", "MailAddress", users, nil)
+		err := dataIdentitySourceUserRead(d, clients)
+		require.ErrorContains(t, err, "group membership")
+		require.Empty(t, d.Id())
+	}
+}
+
+func TestIdentityUserMailSkipsPartialMatches(t *testing.T) {
+	id := uuid.New()
+	users := []identity.Identity{
+		{Id: &id, Properties: map[string]interface{}{"Mail": map[string]interface{}{"$value": "other-user@example.com"}}},
+		{Id: &id, SubjectDescriptor: converter.String("aad.correct"), Properties: map[string]interface{}{"Mail": map[string]interface{}{"$value": "USER@example.com"}}},
+	}
+	user := validateIdentityUser(&users, "user@example.com", "MailAddress")
+	require.NotNil(t, user)
+	require.Equal(t, converter.String("aad.correct"), user.SubjectDescriptor)
 }

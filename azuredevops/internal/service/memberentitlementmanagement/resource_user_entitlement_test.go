@@ -586,9 +586,9 @@ func (m *matchAddUserEntitlementArgs) Matches(x interface{}) bool {
 	m.t.Logf("MatchAddUserEntitlementArgs:\nVALUE: account_license_type: [%s], licensing_source: [%s], origin: [%s], origin_id: [%s], principal_name: [%s]\n  REF: account_license_type: [%s], licensing_source: [%s], origin: [%s], origin_id: [%s], principal_name: [%s]\n",
 		*args.UserEntitlement.AccessLevel.AccountLicenseType,
 		*args.UserEntitlement.AccessLevel.LicensingSource,
-		*args.UserEntitlement.User.Origin,
-		*args.UserEntitlement.User.OriginId,
-		*args.UserEntitlement.User.PrincipalName,
+		converter.ToString(args.UserEntitlement.User.Origin, ""),
+		converter.ToString(args.UserEntitlement.User.OriginId, ""),
+		converter.ToString(args.UserEntitlement.User.PrincipalName, ""),
 		*m.x.UserEntitlement.AccessLevel.AccountLicenseType,
 		*m.x.UserEntitlement.AccessLevel.LicensingSource,
 		*m.x.UserEntitlement.User.Origin,
@@ -596,9 +596,9 @@ func (m *matchAddUserEntitlementArgs) Matches(x interface{}) bool {
 		*m.x.UserEntitlement.User.PrincipalName)
 
 	return *args.UserEntitlement.AccessLevel.AccountLicenseType == *m.x.UserEntitlement.AccessLevel.AccountLicenseType &&
-		*args.UserEntitlement.User.Origin == *m.x.UserEntitlement.User.Origin &&
-		*args.UserEntitlement.User.OriginId == *m.x.UserEntitlement.User.OriginId &&
-		*args.UserEntitlement.User.PrincipalName == *m.x.UserEntitlement.User.PrincipalName
+		converter.ToString(args.UserEntitlement.User.Origin, "") == *m.x.UserEntitlement.User.Origin &&
+		converter.ToString(args.UserEntitlement.User.OriginId, "") == *m.x.UserEntitlement.User.OriginId &&
+		converter.ToString(args.UserEntitlement.User.PrincipalName, "") == *m.x.UserEntitlement.User.PrincipalName
 }
 
 func (m *matchAddUserEntitlementArgs) String() string {

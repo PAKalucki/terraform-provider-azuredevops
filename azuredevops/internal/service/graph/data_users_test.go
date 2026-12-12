@@ -20,6 +20,7 @@ import (
 	"github.com/ahmetb/go-linq"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/graph"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -143,7 +144,7 @@ func TestDataSourceUser_Read_HandlesContinuationToken(t *testing.T) {
 
 	calls = append(calls, graphClient.
 		EXPECT().
-		GetStorageKey(clients.Ctx, gomock.Any()).
+		GetStorageKey(gomock.Any(), gomock.Any()).
 		Return(&graph.GraphStorageKeyResult{
 			Links: "",
 			Value: &id,
@@ -215,7 +216,7 @@ func TestDataSourceUser_Read_TestFilterByPricipalName(t *testing.T) {
 
 	graphClient.
 		EXPECT().
-		GetStorageKey(clients.Ctx, gomock.Any()).
+		GetStorageKey(gomock.Any(), gomock.Any()).
 		Return(&graph.GraphStorageKeyResult{
 			Links: "",
 			Value: &id,
@@ -261,7 +262,7 @@ func TestDataSourceUser_Read_TestFilterByOrigin(t *testing.T) {
 
 	graphClient.
 		EXPECT().
-		GetStorageKey(clients.Ctx, gomock.Any()).
+		GetStorageKey(gomock.Any(), gomock.Any()).
 		Return(&graph.GraphStorageKeyResult{
 			Links: "",
 			Value: &id,
@@ -317,7 +318,7 @@ func TestDataSourceUser_Read_TestFilterByOriginId(t *testing.T) {
 
 	graphClient.
 		EXPECT().
-		GetStorageKey(clients.Ctx, gomock.Any()).
+		GetStorageKey(gomock.Any(), gomock.Any()).
 		Return(&graph.GraphStorageKeyResult{
 			Links: "",
 			Value: &id,
@@ -373,7 +374,7 @@ func TestDataSourceUser_Read_TestFilterByOriginOriginId(t *testing.T) {
 
 	graphClient.
 		EXPECT().
-		GetStorageKey(clients.Ctx, gomock.Any()).
+		GetStorageKey(gomock.Any(), gomock.Any()).
 		Return(&graph.GraphStorageKeyResult{
 			Links: "",
 			Value: &id,
@@ -439,7 +440,7 @@ func TestDataSourceUser_Read_TestFilterBySubjectType(t *testing.T) {
 
 	graphClient.
 		EXPECT().
-		GetStorageKey(clients.Ctx, gomock.Any()).
+		GetStorageKey(gomock.Any(), gomock.Any()).
 		Return(&graph.GraphStorageKeyResult{
 			Links: "",
 			Value: &id,
@@ -469,4 +470,83 @@ func TestDataSourceUser_Read_TestFilterBySubjectType(t *testing.T) {
 		}
 	}
 	require.Equal(t, len(usrList), iFound)
+}
+
+func TestDataUsersMissingStorageKey(t *testing.T) {
+	for _, tc := range []struct {
+		descriptor string
+		code       int
+		wantError  bool
+	}{
+		{"acs.service", 404, false},
+		{"aad.unresolved", 404, true},
+		{"acs.forbidden", 403, true},
+		{"acs.unavailable", 503, true},
+	} {
+		t.Run(tc.descriptor, func(t *testing.T) {
+			api := azdosdkmocks.NewMockGraphClient(gomock.NewController(t))
+			clients := &client.AggregatedClient{Ctx: context.Background(), GraphClient: api}
+			d := schema.TestResourceDataRaw(t, DataUsers().Schema, map[string]interface{}{
+				"features": []interface{}{map[string]interface{}{"concurrent_workers": 2}},
+			})
+			list := []graph.GraphUser{{Descriptor: &tc.descriptor}, {Descriptor: converter.String("aad.existing")}}
+			api.EXPECT().ListUsers(clients.Ctx, gomock.Any()).Return(&graph.PagedGraphUsers{GraphUsers: &list}, nil)
+			api.EXPECT().GetStorageKey(gomock.Any(), graph.GetStorageKeyArgs{SubjectDescriptor: &tc.descriptor}).Return(nil, azuredevops.WrappedError{StatusCode: &tc.code})
+			key := uuid.New()
+			api.EXPECT().GetStorageKey(gomock.Any(), graph.GetStorageKeyArgs{SubjectDescriptor: list[1].Descriptor}).Return(&graph.GraphStorageKeyResult{Value: &key}, nil).MaxTimes(1)
+			diags := dataUsersReadContext(clients.Ctx, d, clients)
+			require.Equal(t, tc.wantError, diags.HasError())
+			require.NotEmpty(t, diags)
+			require.Contains(t, diags[0].Summary, tc.descriptor)
+			if tc.wantError {
+				require.Empty(t, d.Id())
+				return
+			}
+			users := d.Get("users").(*schema.Set).List()
+			require.Len(t, users, 2)
+			for _, entry := range users {
+				user := entry.(map[string]interface{})
+				if user["descriptor"] == tc.descriptor {
+					require.Empty(t, user["id"])
+				} else {
+					require.Equal(t, key.String(), user["id"])
+				}
+			}
+		})
+	}
+}
+
+func TestDataUserDescriptorLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result *graph.GraphUser
+		err    error
+		want   string
+	}{
+		{"found", &graph.GraphUser{Descriptor: converter.String("aad.subject"), SubjectKind: converter.String("user")}, nil, ""},
+		{"group", &graph.GraphUser{Descriptor: converter.String("aadgp.subject"), SubjectKind: converter.String("group")}, nil, "expected a user"},
+		{"missing", nil, azuredevops.WrappedError{StatusCode: converter.Int(404)}, "does not exist"},
+		{"forbidden", nil, azuredevops.WrappedError{StatusCode: converter.Int(403)}, "403"},
+		{"incomplete", &graph.GraphUser{}, nil, "No user descriptor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := azdosdkmocks.NewMockGraphClient(gomock.NewController(t))
+			clients := &client.AggregatedClient{Ctx: context.Background(), GraphClient: api}
+			descriptor := "aad.subject"
+			if tc.result != nil && tc.result.Descriptor != nil {
+				descriptor = *tc.result.Descriptor
+			}
+			d := schema.TestResourceDataRaw(t, DataUser().Schema, map[string]interface{}{"descriptor": descriptor})
+			api.EXPECT().GetUser(clients.Ctx, graph.GetUserArgs{UserDescriptor: &descriptor}).Return(tc.result, tc.err)
+			diags := dataIdentitySourceUserRead(clients.Ctx, d, clients)
+			if tc.want == "" {
+				require.False(t, diags.HasError())
+				require.Equal(t, descriptor, d.Id())
+				return
+			}
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tc.want)
+			require.Empty(t, d.Id())
+		})
+	}
 }

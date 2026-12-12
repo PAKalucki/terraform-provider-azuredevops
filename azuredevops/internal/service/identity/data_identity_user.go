@@ -55,8 +55,8 @@ func dataIdentitySourceUserRead(d *schema.ResourceData, m interface{}) error {
 
 	// Filter for the desired user in the FilterUsers results
 	targetUser := validateIdentityUser(filterUser, userName, searchFilter)
-	if targetUser == nil {
-		return fmt.Errorf("Could not find user with name: %s, with filter: %s", userName, searchFilter)
+	if targetUser == nil || targetUser.Id == nil {
+		return fmt.Errorf("Could not find user with name: %s, with filter: %s. Verify that Azure DevOps can resolve the individual user. Indirect group membership alone may not expose an identity.", userName, searchFilter)
 	}
 
 	// Set id and user list for users data resource
@@ -82,33 +82,30 @@ func getIdentityUsersWithFilterValue(clients *client.AggregatedClient, searchFil
 
 // Filter results to validate user is correct. Occurs post-flatten due to missing properties based on search-filter.
 func validateIdentityUser(users *[]identity.Identity, userName string, searchFilter string) *identity.Identity {
+	if users == nil {
+		return nil
+	}
 	for _, user := range *users {
-		prop := user.Properties.(map[string]interface{})
-
+		if user.IsContainer != nil && *user.IsContainer {
+			continue
+		}
 		switch searchFilter {
 		case "General":
 			return &user
 		case "DisplayName":
-			if strings.Contains(strings.ToLower(*user.ProviderDisplayName), strings.ToLower(userName)) {
+			if user.ProviderDisplayName != nil && strings.Contains(strings.ToLower(*user.ProviderDisplayName), strings.ToLower(userName)) {
 				return &user
 			}
-		case "MailAddress":
-			if v, ok := prop["Mail"]; ok && v != nil {
-				mailProp := v.(map[string]interface{})
-				if emailAddress, ok := mailProp["$value"].(string); ok {
-					if strings.Contains(strings.ToLower(emailAddress), strings.ToLower(userName)) {
-						return &user
-					}
-				}
+		case "MailAddress", "AccountName":
+			key := "Mail"
+			if searchFilter == "AccountName" {
+				key = "Account"
 			}
-		case "AccountName":
-			if v, ok := prop["Account"]; ok && v != nil {
-				mailProp := v.(map[string]interface{})
-				if emailAddress, ok := mailProp["$value"].(string); ok {
-					if strings.Contains(strings.ToLower(emailAddress), strings.ToLower(userName)) {
-						return &user
-					}
-				}
+			props, _ := user.Properties.(map[string]interface{})
+			prop, _ := props[key].(map[string]interface{})
+			value, _ := prop["$value"].(string)
+			if strings.EqualFold(value, userName) {
+				return &user
 			}
 		}
 	}

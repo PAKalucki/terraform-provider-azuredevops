@@ -7,7 +7,9 @@ description: |-
 
 # Data Source: azuredevops_identity_user
 
-Use this data source to access information about an existing users within Azure DevOps On-Premise(Azure DevOps Server).
+Look up an existing user through the Azure DevOps Identities API. The user must be visible to the caller as an individual identity. Access inherited through an Entra group alone may leave the user absent from search results. Verify the user appears in Azure DevOps before retrying. This lookup cannot enumerate users inside an external directory group.
+
+`MailAddress` and `AccountName` match the full corresponding property without regard to case. The mail address can differ from the principal name.
 
 ## Example Usage
 

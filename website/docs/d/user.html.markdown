@@ -23,13 +23,13 @@ data "azuredevops_user" "example" {
 
 The following arguments are supported:
 
-* `descriptor` - (Required) The descriptor of the user.
+* `descriptor` - (Required) The user's Graph subject descriptor, such as `data.azuredevops_identity_user.example.subject_descriptor`. Group and service principal descriptors cannot be used here.
 
 ## Attributes Reference
 
 The following attributes are exported:
 
-* `id` - The ID of the User.
+* `id` - The user's Graph descriptor.
 
 * `display_name` - The display name of the User.
 

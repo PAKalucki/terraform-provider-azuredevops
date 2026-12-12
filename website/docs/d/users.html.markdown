@@ -52,7 +52,7 @@ data "azuredevops_users" "example-all-from-origin-id" {
 
 The following arguments are supported:
 
-~> **NOTE:** DataSource without specifying any arguments will return all users inside an organization.
+With no filters, this data source lists the users visible in the organization's Azure DevOps Graph. Users who only inherit access through a directory group may be absent until they appear individually in Graph.
 
 
 * `principal_name` - (Optional) The PrincipalName of this graph member from the source provider.
@@ -119,7 +119,7 @@ The following attributes are exported:
 
 A `users` block supports the following:
 
-* `id` - The ID of the User.
+* `id` - The Azure DevOps storage key. If Graph returns HTTP 404 for the storage key of an ACS service identity (`acs.`), the identity remains in the results with an empty `id` and Terraform reports a warning. Other storage key failures stop the read. Use `subject_types = ["aad", "msa"]` to restrict results to those user types.
 
 * `descriptor` - The descriptor is the primary way to reference the graph subject while the system is running. This field will uniquely identify the same graph subject across both Accounts and Organizations.
 
