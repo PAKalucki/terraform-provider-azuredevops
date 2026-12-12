@@ -61,11 +61,10 @@ func TestServiceEndpointGcp_ExpandFlatten_Roundtrip(t *testing.T) {
 	resourceData.Set("project_id", (*gcpForTerraformTestServiceEndpoint.ServiceEndpointProjectReferences)[0].ProjectReference.Id.String())
 	flattenServiceEndpointGcp(resourceData, &gcpForTerraformTestServiceEndpoint)
 
-	serviceEndpointAfterRoundTrip, err := expandServiceEndpointGcp(resourceData)
+	serviceEndpointAfterRoundTrip := expandServiceEndpointGcp(resourceData)
 
 	require.Equal(t, gcpForTerraformTestServiceEndpoint, *serviceEndpointAfterRoundTrip)
 	require.Equal(t, gcpForTerraformTestServiceEndpointProjectID, (*serviceEndpointAfterRoundTrip.ServiceEndpointProjectReferences)[0].ProjectReference.Id)
-	require.Nil(t, err)
 }
 
 // verifies that if an error is produced on create, the error is not swallowed
@@ -106,8 +105,9 @@ func TestServiceEndpointGcp_Read_DoesNotSwallowError(t *testing.T) {
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 	expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-		EndpointId: gcpForTerraformTestServiceEndpoint.Id,
-		Project:    converter.String(gcpForTerraformTestServiceEndpointProjectID.String()),
+		ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+		EndpointId:   gcpForTerraformTestServiceEndpoint.Id,
+		Project:      converter.String(gcpForTerraformTestServiceEndpointProjectID.String()),
 	}
 	buildClient.
 		EXPECT().
@@ -142,9 +142,9 @@ func TestServiceEndpointGcp_Delete_DoesNotSwallowError(t *testing.T) {
 		EXPECT().
 		DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 		Return(errors.New("DeleteServiceEndpoint() Failed")).
-		Times(1)
+		Times(3)
 
-	err := r.Delete(resourceData, clients)
+	err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 	require.Contains(t, err.Error(), "DeleteServiceEndpoint() Failed")
 }
 

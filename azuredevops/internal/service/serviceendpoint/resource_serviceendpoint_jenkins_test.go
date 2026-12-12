@@ -60,9 +60,7 @@ func testServiceEndpointJenkins_ExpandFlatten_Roundtrip(t *testing.T, ep *servic
 		resourceData.Set("project_id", (*se.ServiceEndpointProjectReferences)[0].ProjectReference.Id.String())
 		flattenServiceEndpointJenkins(resourceData, se)
 
-		serviceEndpointAfterRoundTrip, err := expandServiceEndpointJenkins(resourceData)
-
-		require.Nil(t, err)
+		serviceEndpointAfterRoundTrip := expandServiceEndpointJenkins(resourceData)
 		require.Equal(t, *se, *serviceEndpointAfterRoundTrip)
 		require.Equal(t, id, (*serviceEndpointAfterRoundTrip.ServiceEndpointProjectReferences)[0].ProjectReference.Id)
 	}
@@ -84,7 +82,7 @@ func TestServiceEndpointJenkins_Create_DoesNotSwallowErrorPassword(t *testing.T)
 	buildClient := azdosdkmocks.NewMockServiceendpointClient(ctrl)
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
-	seJenkins, _ := expandServiceEndpointJenkins(resourceData)
+	seJenkins := expandServiceEndpointJenkins(resourceData)
 	buildClient.
 		EXPECT().
 		CreateServiceEndpoint(clients.Ctx, serviceendpoint.CreateServiceEndpointArgs{Endpoint: seJenkins}).
@@ -109,8 +107,9 @@ func testServiceEndpointJenkins_Read_DoesNotSwallowError(t *testing.T, ep *servi
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 	expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-		EndpointId: ep.Id,
-		Project:    converter.String(id.String()),
+		ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+		EndpointId:   ep.Id,
+		Project:      converter.String(id.String()),
 	}
 	buildClient.
 		EXPECT().
@@ -149,9 +148,9 @@ func testServiceEndpointJenkins_Delete_DoesNotSwallowError(t *testing.T, ep *ser
 		EXPECT().
 		DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 		Return(errors.New("DeleteServiceEndpoint() Failed")).
-		Times(1)
+		Times(3)
 
-	err := r.Delete(resourceData, clients)
+	err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 	require.Contains(t, err.Error(), "DeleteServiceEndpoint() Failed")
 }
 
@@ -160,5 +159,5 @@ func TestServiceEndpointJenkins_Delete_DoesNotSwallowErrorPassword(t *testing.T)
 }
 
 func TestServiceEndpointJenkins_Update_DoesNotSwallowErrorPassword(t *testing.T) {
-	testServiceEndpointJenkins_Delete_DoesNotSwallowError(t, &jenkinsTestServiceEndpointPassword, jenkinsTestServiceEndpointProjectIDPassword)
+	checkUpdateError(t, ResourceServiceEndpointJenkins(), &jenkinsTestServiceEndpointPassword, flattenServiceEndpointJenkins)
 }

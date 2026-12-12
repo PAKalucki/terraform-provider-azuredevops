@@ -150,8 +150,9 @@ func testServiceEndpointdistributionV2_Read_DoesNotSwallowError(t *testing.T, ep
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 	expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-		EndpointId: ep.Id,
-		Project:    converter.String(id.String()),
+		ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+		EndpointId:   ep.Id,
+		Project:      converter.String(id.String()),
 	}
 	buildClient.
 		EXPECT().
@@ -194,9 +195,9 @@ func testServiceEndpointdistributionV2_Delete_DoesNotSwallowError(t *testing.T, 
 		EXPECT().
 		DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 		Return(errors.New("DeleteServiceEndpoint() Failed")).
-		Times(1)
+		Times(3)
 
-	err := r.Delete(resourceData, clients)
+	err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 	require.Contains(t, err.Error(), "DeleteServiceEndpoint() Failed")
 }
 
@@ -209,9 +210,9 @@ func TestServiceEndpointdistributionV2_Delete_DoesNotSwallowErrorPassword(t *tes
 }
 
 func TestServiceEndpointdistributionV2_Update_DoesNotSwallowErrorToken(t *testing.T) {
-	testServiceEndpointdistributionV2_Delete_DoesNotSwallowError(t, &distributionV2TestServiceEndpoint, distributionV2TestServiceEndpointProjectID)
+	checkUpdateError(t, ResourceServiceEndpointJFrogDistributionV2(), &distributionV2TestServiceEndpoint, flattenServiceEndpointArtifactory)
 }
 
 func TestServiceEndpointdistributionV2_Update_DoesNotSwallowErrorPassword(t *testing.T) {
-	testServiceEndpointdistributionV2_Delete_DoesNotSwallowError(t, &distributionV2TestServiceEndpointPassword, distributionV2TestServiceEndpointProjectIDpassword)
+	checkUpdateError(t, ResourceServiceEndpointJFrogDistributionV2(), &distributionV2TestServiceEndpointPassword, flattenServiceEndpointArtifactory)
 }

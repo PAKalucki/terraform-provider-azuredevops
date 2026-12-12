@@ -56,7 +56,12 @@ lint:
 	golangci-lint run ./...
 
 test: fmtcheck
-	go test -v ./...
+	go test -tags all -skip '^TestAcc' ./...
+
+coverage: fmtcheck
+	mkdir -p bin
+	go test -count=1 -tags all -skip '^TestAcc' -covermode=set -coverpkg=./azuredevops/... -coverprofile=bin/all.cover ./...
+	python3 scripts/coverage.py
 
 test-workload-identity: fmtcheck
 	go test -tags resource_serviceendpoint_workload_identity ./...
@@ -88,7 +93,7 @@ depscheck:
 vet:
 	go vet ./...
 
-ci: depscheck lint test test-workload-identity terrafmt-check
+ci: depscheck lint coverage terrafmt-check
 
 website-lint:
 	@echo "==> Checking website against linters..."
@@ -99,4 +104,4 @@ website-lint:
 scaffold-website:
 	./scripts/scaffold-website.sh
 
-.PHONY: default tools build fmt fumpt fmtcheck terrafmt terrafmt-check lint test test-workload-identity testacc test-compile depscheck vet ci website-lint scaffold-website
+.PHONY: default tools build fmt fumpt fmtcheck terrafmt terrafmt-check lint test coverage test-workload-identity testacc test-compile depscheck vet ci website-lint scaffold-website

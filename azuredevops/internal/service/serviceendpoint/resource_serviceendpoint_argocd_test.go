@@ -150,8 +150,9 @@ func testServiceEndpointArgoCD_Read_DoesNotSwallowError(t *testing.T, ep *servic
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 	expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-		EndpointId: ep.Id,
-		Project:    converter.String(id.String()),
+		ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+		EndpointId:   ep.Id,
+		Project:      converter.String(id.String()),
 	}
 	buildClient.
 		EXPECT().
@@ -194,9 +195,9 @@ func testServiceEndpointArgoCD_Delete_DoesNotSwallowError(t *testing.T, ep *serv
 		EXPECT().
 		DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 		Return(errors.New("DeleteServiceEndpoint() Failed")).
-		Times(1)
+		Times(3)
 
-	err := r.Delete(resourceData, clients)
+	err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 	require.Contains(t, err.Error(), "DeleteServiceEndpoint() Failed")
 }
 
@@ -237,11 +238,11 @@ func testServiceEndpointArgoCD_Update_DoesNotSwallowError(t *testing.T, ep *serv
 }
 
 func TestServiceEndpointArgoCD_Update_DoesNotSwallowErrorToken(t *testing.T) {
-	testServiceEndpointArgoCD_Delete_DoesNotSwallowError(t, &argocdTestServiceEndpoint, argocdTestServiceEndpointProjectID)
+	testServiceEndpointArgoCD_Update_DoesNotSwallowError(t, &argocdTestServiceEndpoint, argocdTestServiceEndpointProjectID)
 }
 
 func TestServiceEndpointArgoCD_Update_DoesNotSwallowErrorPassword(t *testing.T) {
-	testServiceEndpointArgoCD_Delete_DoesNotSwallowError(t, &argocdTestServiceEndpointPassword, argocdTestServiceEndpointProjectIDpassword)
+	testServiceEndpointArgoCD_Update_DoesNotSwallowError(t, &argocdTestServiceEndpointPassword, argocdTestServiceEndpointProjectIDpassword)
 }
 
 func TestServiceEndpointArgoCD_Update_DoesNotSwallowError(t *testing.T) {

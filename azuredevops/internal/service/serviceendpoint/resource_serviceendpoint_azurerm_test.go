@@ -368,7 +368,7 @@ func TestServiceEndpointAzureRM_CreateWithValidate_DoesNotSwallowError(t *testin
 			Return(nil).
 			Times(1)
 
-		err := r.Create(resourceData, clients)
+		err := runWithVirtualTime(t, func() error { return r.Create(resourceData, clients) })
 		require.Contains(t, err.Error(), "ExecuteServiceEndpointRequest() Failed")
 	}
 }
@@ -388,8 +388,9 @@ func TestServiceEndpointAzureRM_Read_DoesNotSwallowError(t *testing.T) {
 		clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 		expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-			EndpointId: resource.Id,
-			Project:    converter.String(azurermTestServiceEndpointAzureRMProjectID.String()),
+			ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+			EndpointId:   resource.Id,
+			Project:      converter.String(azurermTestServiceEndpointAzureRMProjectID.String()),
 		}
 
 		buildClient.
@@ -428,9 +429,9 @@ func TestServiceEndpointAzureRM_Delete_DoesNotSwallowError(t *testing.T) {
 			EXPECT().
 			DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 			Return(errors.New("DeleteServiceEndpoint() Failed")).
-			Times(1)
+			Times(3)
 
-		err := r.Delete(resourceData, clients)
+		err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 		require.Contains(t, err.Error(), "DeleteServiceEndpoint() Failed")
 	}
 }

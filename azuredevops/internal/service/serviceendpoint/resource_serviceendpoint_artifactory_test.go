@@ -149,8 +149,9 @@ func testServiceEndpointArtifactory_Read_DoesNotSwallowError(t *testing.T, ep *s
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 	expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-		EndpointId: ep.Id,
-		Project:    converter.String(id.String()),
+		ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+		EndpointId:   ep.Id,
+		Project:      converter.String(id.String()),
 	}
 	buildClient.
 		EXPECT().
@@ -193,9 +194,9 @@ func testServiceEndpointArtifactory_Delete_DoesNotSwallowError(t *testing.T, ep 
 		EXPECT().
 		DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 		Return(errors.New("DeleteServiceEndpoint() Failed")).
-		Times(1)
+		Times(3)
 
-	err := r.Delete(resourceData, clients)
+	err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 	require.Contains(t, err.Error(), "DeleteServiceEndpoint() Failed")
 }
 
@@ -208,9 +209,9 @@ func TestServiceEndpointArtifactory_Delete_DoesNotSwallowErrorPassword(t *testin
 }
 
 func TestServiceEndpointArtifactory_Update_DoesNotSwallowErrorToken(t *testing.T) {
-	testServiceEndpointArtifactory_Delete_DoesNotSwallowError(t, &artifactoryTestServiceEndpoint, artifactoryTestServiceEndpointProjectID)
+	checkUpdateError(t, ResourceServiceEndpointArtifactory(), &artifactoryTestServiceEndpoint, flattenServiceEndpointArtifactory)
 }
 
 func TestServiceEndpointArtifactory_Update_DoesNotSwallowErrorPassword(t *testing.T) {
-	testServiceEndpointArtifactory_Delete_DoesNotSwallowError(t, &artifactoryTestServiceEndpointPassword, artifactoryTestServiceEndpointProjectIDpassword)
+	checkUpdateError(t, ResourceServiceEndpointArtifactory(), &artifactoryTestServiceEndpointPassword, flattenServiceEndpointArtifactory)
 }

@@ -156,8 +156,9 @@ func testServiceEndpointMaven_Read_DoesNotSwallowError(t *testing.T, ep *service
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 	expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-		EndpointId: ep.Id,
-		Project:    converter.String(id.String()),
+		ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+		EndpointId:   ep.Id,
+		Project:      converter.String(id.String()),
 	}
 	buildClient.
 		EXPECT().
@@ -200,9 +201,9 @@ func testServiceEndpointMaven_Delete_DoesNotSwallowError(t *testing.T, ep *servi
 		EXPECT().
 		DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 		Return(errors.New("DeleteServiceEndpoint() Failed")).
-		Times(1)
+		Times(3)
 
-	err := r.Delete(resourceData, clients)
+	err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 	require.Contains(t, err.Error(), "DeleteServiceEndpoint() Failed")
 }
 
@@ -243,9 +244,9 @@ func testServiceEndpointMaven_Update_DoesNotSwallowError(t *testing.T, ep *servi
 }
 
 func TestServiceEndpointMaven_Update_DoesNotSwallowErrorToken(t *testing.T) {
-	testServiceEndpointMaven_Delete_DoesNotSwallowError(t, &mavenTestServiceEndpoint, mavenTestServiceEndpointProjectID)
+	testServiceEndpointMaven_Update_DoesNotSwallowError(t, &mavenTestServiceEndpoint, mavenTestServiceEndpointProjectID)
 }
 
 func TestServiceEndpointMaven_Update_DoesNotSwallowErrorPassword(t *testing.T) {
-	testServiceEndpointMaven_Delete_DoesNotSwallowError(t, &mavenTestServiceEndpointPassword, mavenTestServiceEndpointProjectIDpassword)
+	testServiceEndpointMaven_Update_DoesNotSwallowError(t, &mavenTestServiceEndpointPassword, mavenTestServiceEndpointProjectIDpassword)
 }

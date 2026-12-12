@@ -1,0 +1,284 @@
+"""Exercise the local provider with Terraform. Live mode requires the protected CI environment."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import tempfile
+import time
+from uuid import UUID
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SOURCE = "registry.terraform.io/pakalucki/azuredevops"
+SHARE = "azuredevops_serviceendpoint_project_permissions.test"
+ROTATE = {
+    "azuredevops_serviceendpoint_generic.test",
+    "azuredevops_serviceendpoint_generic_v2.test",
+    "azuredevops_variable_group.test",
+    "azuredevops_variable_group_variable.test",
+    "azuredevops_build_definition.test",
+}
+CREATE = ROTATE | {"azuredevops_variable_group.individual"}
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def secret_paths(block, prefix=""):
+    for name, attr in block.get("attributes", {}).items():
+        if attr.get("write_only") and attr.get("sensitive"):
+            yield prefix + name
+    for name, item in block.get("block_types", {}).items():
+        yield from secret_paths(item["block"], prefix + name + ".")
+
+
+def check_schema(schema):
+    expected = set()
+    for line in (ROOT / "docs/write-only-secrets.md").read_text().splitlines():
+        if line.startswith("| `azuredevops_"):
+            name, *fields = re.findall(r"`([^`]+)`", line)
+            expected.update((name, field) for field in fields)
+    actual = {(name, path) for name, resource in schema["resource_schemas"].items()
+              for path in secret_paths(resource["block"])}
+    require(actual == expected and len(actual) >= 70,
+            f"Missing {sorted(expected - actual)}, unexpected {sorted(actual - expected)}")
+    print(f"PASS fixture validation and {len(actual)} sensitive write-only fields")
+
+
+class Terraform:
+    def __init__(self, path, fixture, env, canaries):
+        path.mkdir()
+        shutil.copyfile(fixture / "main.tf", path / "main.tf")
+        self.path = path
+        self.env = env.copy()
+        self.canaries = canaries
+
+    def scan(self, data):
+        require(all(value.encode() not in data for value in self.canaries),
+                "A secret appeared in Terraform output, state or saved plan")
+
+    def cli(self, *args):
+        p = subprocess.run(["terraform", *args], cwd=self.path, env=self.env,
+                           capture_output=True, timeout=360)
+        self.scan(p.stdout)
+        self.scan(p.stderr)
+        for state in self.path.glob("*.tfstate*"):
+            self.scan(state.read_bytes())
+        if p.returncode:
+            # Never stream plans, provider diagnostics or API responses to public logs.
+            errors = re.findall(r"(?:Error: |\b)([A-Z]{2,6}\d{4,}|AADSTS\d+|HTTP \d{3})", p.stderr.decode(errors="replace"))
+            addresses = re.findall(r"with (azuredevops_[a-z0-9_]+\.\w+)", p.stderr.decode(errors="replace"))
+            raise RuntimeError(f"{self.path.name} terraform {args[0]} failed {addresses} {errors}")
+        return p.stdout
+
+    def plan(self, action=None, expected=(), destroy=False):
+        args = ["plan", "-input=false", "-no-color", "-out=checked.tfplan"]
+        if destroy:
+            args.append("-destroy")
+        self.cli(*args)
+        with zipfile.ZipFile(self.path / "checked.tfplan") as archive:
+            require("tfplan" in archive.namelist(), "Missing serialized plan")
+            for name in archive.namelist():
+                self.scan(archive.read(name))
+        data = json.loads(self.cli("show", "-json", "checked.tfplan"))
+        changes = {r["address"]: r["change"]["actions"] for r in data["resource_changes"]
+                   if r["mode"] == "managed" and r["change"]["actions"] != ["no-op"]}
+        require(changes == {addr: [action] for addr in expected},
+                f"Unexpected changes in {self.path.name} during {action or 'no-op'} {changes}")
+        print(f"PASS {self.path.name} {action or 'no-op'} plan ({len(changes)} changes)")
+
+    def apply(self):
+        self.cli("apply", "-input=false", "-no-color", "-parallelism=1", "checked.tfplan")
+
+    def resources(self):
+        if not (self.path / "terraform.tfstate").exists():
+            return {}
+        state = json.loads(self.cli("show", "-json"))
+        return {r["address"]: r["values"] for r in state.get("values", {}).get("root_module", {}).get("resources", [])
+                if r["mode"] == "managed"}
+
+    def destroy(self):
+        managed = self.resources()
+        if managed:
+            require(set(managed) <= CREATE | {SHARE}, "Unexpected object in disposable state")
+            self.plan("delete", managed, destroy=True)
+            self.apply()
+            require(not self.resources(), "Nonempty state after destroy")
+
+
+def validate(tmp):
+    binary = ROOT / "bin"
+    require(any(binary.glob("terraform-provider-azuredevops*")), "Run make build first")
+    config = tmp / "terraform.rc"
+    config.write_text('provider_installation {\n dev_overrides {\n "pakalucki/azuredevops" = '
+                      + json.dumps(str(binary)) + '\n }\n direct {}\n}\n')
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("TF_", "ARM_", "AZDO_", "AZURE_", "ACTIONS_ID_TOKEN_"))}
+    env.update(TF_CLI_CONFIG_FILE=str(config), TF_IN_AUTOMATION="1", CHECKPOINT_DISABLE="1")
+    for fixture in (HERE, HERE / "share", HERE / "draft", HERE / "setup", ROOT / "examples/fork-acceptance"):
+        cli = Terraform(tmp / ("validate-" + fixture.name), fixture, env, [])
+        cli.cli("validate", "-no-color")
+    check_schema(json.loads(cli.cli("providers", "schema", "-json"))["provider_schemas"][SOURCE])
+    return env
+
+
+class DevOps:
+    def __init__(self, org, projects, repo):
+        require(re.fullmatch(r"https://dev\.azure\.com/[A-Za-z0-9-]+", org), "Unexpected organization URL")
+        self.org = org
+        self.projects = projects
+        self.repo = repo
+        require(set(projects) == {"owner", "target", "independent"}, "Invalid project map")
+        for role, project in projects.items():
+            obj = self.get(f"_apis/projects/{UUID(project)}")
+            require(obj["name"] == "tf-azdo-e2e-" + role and obj["visibility"] == "private",
+                    "Expected dedicated private project")
+        self.base = projects["owner"] + "/_apis/"
+        git = self.get(self.base + f"git/repositories/{UUID(repo)}")
+        require(git["name"] == "tf-azdo-e2e" and git["project"]["id"] == projects["owner"],
+                "Unexpected repository")
+
+    def get(self, path):
+        # The Azure CLI uses the independently established azure/login session.
+        sep = "&" if "?" in path else "?"
+        result = subprocess.run(["az", "rest", "--resource", "499b84ac-1321-427f-aa17-267ca6975798",
+                                 "--method", "get", "--url", f"{self.org}/{path}{sep}api-version=7.1",
+                                 "-o", "json", "--only-show-errors"], capture_output=True, timeout=45)
+        require(result.returncode == 0, f"Azure DevOps GET failed for {path.split('/_apis/')[-1].split('/')[0]}")
+        return json.loads(result.stdout)
+
+    def verify_secrets(self, resources):
+        for addr, key in [("variable_group.test", "private_value"),
+                          ("variable_group.individual", "individual_secret"),
+                          ("build_definition.test", "pipeline_secret")]:
+            ident = int(resources["azuredevops_" + addr]["id"])
+            build = addr.startswith("build")
+            route = "build/definitions" if build else "distributedtask/variablegroups"
+            obj = self.get(f"{self.base}{route}/{ident}")
+            variable = obj["variables"][key]
+            require(variable.get("isSecret") and not variable.get("value"), "Expected masked secret")
+            if build:
+                require(obj["queueStatus"] == "disabled", "Build must be disabled")
+                require(not self.get(f"{self.base}build/builds?definitions={ident}")["value"], "Unexpected build")
+        print("PASS remote secret flags and disabled pipeline with zero builds")
+
+    def shares(self, endpoint, expected):
+        refs = self.get(self.base + f"serviceendpoint/endpoints/{UUID(endpoint)}")["serviceEndpointProjectReferences"]
+        require({r["projectReference"]["id"] for r in refs} == {self.projects[k] for k in expected},
+                "Unexpected project shares")
+
+    def clean(self, prefix):
+        for attempt in range(4):
+            remaining = []
+            for path in ("serviceendpoint/endpoints", "distributedtask/variablegroups", "build/definitions"):
+                remaining.extend(obj["id"] for obj in self.get(self.base + path)["value"]
+                                 if obj["name"].startswith(prefix + "-"))
+            if not remaining:
+                print("PASS empty remote inventory for", prefix)
+                return
+            time.sleep(3)
+        raise RuntimeError(f"Run objects remain for {prefix} {remaining}")
+
+
+class CleanupCheck(Exception):
+    """Simulated exception to prove that failure cleanup runs."""
+
+
+def lifecycle(tmp, env):
+    require(os.getenv("GITHUB_REF") == "refs/heads/main" and os.getenv("ARM_USE_OIDC") == "true"
+            and os.getenv("ARM_USE_CLI") == "false", "Live checks require main and OIDC")
+    for key in ("ARM_CLIENT_ID", "ARM_TENANT_ID", "ARM_USE_OIDC", "ARM_USE_CLI", "AZDO_ORG_SERVICE_URL",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL"):
+        require(os.getenv(key), f"Missing {key}")
+        env[key] = os.environ[key]
+    prefix = f"tf-e2e-{int(os.environ['GITHUB_RUN_ID'])}-{int(os.environ['GITHUB_RUN_ATTEMPT'])}"
+    print("Run prefix", prefix)
+    projects = os.environ["E2E_PROJECTS"]
+    api = DevOps(env["AZDO_ORG_SERVICE_URL"], json.loads(projects), os.environ["E2E_REPOSITORY"])
+    api.clean(prefix)
+    draft = Terraform(tmp / "draft", HERE / "draft", env, [])
+    draft.env.update(TF_VAR_org=api.org, TF_VAR_owner=api.projects["owner"])
+    draft.plan("create", {f'azuredevops_serviceendpoint_workload_identity.smoke["{kind}"]'
+                          for kind in ("Application", "ManagedIdentity")})
+
+    canaries = [secrets.token_hex(32) for _ in range(2)]
+    env.update(TF_VAR_projects=projects, TF_VAR_prefix=prefix)
+    owner = Terraform(tmp / "owner", HERE, env, canaries)
+    owner.env.update(TF_VAR_repository=api.repo, TF_VAR_secret=canaries[0], TF_VAR_revision="1")
+    try:
+        owner.plan("create", CREATE)
+        owner.apply()
+        resources = owner.resources()
+        require(set(resources) == CREATE, "Incomplete owner state")
+        print("Created run IDs", {k: v["id"] for k, v in resources.items()})
+        api.verify_secrets(resources)
+        if os.getenv("E2E_CLEANUP_CHECK") == "true":
+            raise CleanupCheck()
+        owner.plan()
+        owner.env["TF_VAR_secret"] = canaries[1]
+        owner.plan()
+        owner.env["TF_VAR_revision"] = "2"
+        owner.plan("update", ROTATE)
+        owner.apply()
+        owner.plan()
+        api.verify_secrets(owner.resources())
+        endpoint = resources["azuredevops_serviceendpoint_generic.test"]["id"]
+        env.update(TF_VAR_endpoint=endpoint, TF_VAR_suffix="initial", TF_VAR_target="target")
+        target = Terraform(tmp / "target", HERE / "share", env, canaries)
+        independent = Terraform(tmp / "independent", HERE / "share", env, canaries)
+        independent.env["TF_VAR_target"] = "independent"
+        try:
+            target.plan("create", {SHARE})
+            target.apply()
+            target.plan()
+            api.shares(endpoint, {"owner", "target"})
+            # Import into isolated state and remove only this known share to simulate drift.
+            imported = Terraform(tmp / "import", HERE / "share", env, canaries)
+            imported.cli("import", "-input=false", "-no-color", SHARE, api.projects["owner"] + "/" + endpoint)
+            imported.plan()
+            imported.destroy()
+            api.shares(endpoint, {"owner"})
+            target.plan("update", {SHARE})
+            target.apply()
+            independent.plan("create", {SHARE})
+            independent.apply()
+            target.env["TF_VAR_suffix"] = "renamed"
+            target.plan("update", {SHARE})
+            target.apply()
+            target.plan()
+            api.shares(endpoint, set(api.projects))
+            target.destroy()
+            independent.plan()
+            api.shares(endpoint, {"owner", "independent"})
+        finally:
+            try:
+                target.destroy()
+            finally:
+                independent.destroy()
+        api.shares(endpoint, {"owner"})
+    except CleanupCheck:
+        print("Exercising cleanup after simulated failure")
+    finally:
+        try:
+            owner.destroy()
+        finally:
+            api.clean(prefix)
+    print("PASS state, backup, console and decompressed plan secret checks")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--live", action="store_true", help="Run the protected lifecycle test")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="azdo-e2e-") as directory:
+        root = Path(directory)
+        environment = validate(root)
+        if args.live:
+            lifecycle(root, environment)

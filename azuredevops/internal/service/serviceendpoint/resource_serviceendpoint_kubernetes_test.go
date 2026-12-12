@@ -179,8 +179,9 @@ func TestServiceEndpointKubernetesForAzureSubscriptionReadDoesNotSwallowError(t 
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 	expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-		EndpointId: kubernetesTestServiceEndpointForAzureSubscription.Id,
-		Project:    converter.String(kubernetesTestServiceEndpointProjectID.String()),
+		ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+		EndpointId:   kubernetesTestServiceEndpointForAzureSubscription.Id,
+		Project:      converter.String(kubernetesTestServiceEndpointProjectID.String()),
 	}
 	buildClient.
 		EXPECT().
@@ -218,9 +219,9 @@ func TestServiceEndpointKubernetesForAzureSubscriptionDeleteDoesNotSwallowError(
 		EXPECT().
 		DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 		Return(errors.New(errMsgDeleteServiceEndpoint)).
-		Times(1)
+		Times(3)
 
-	err := r.Delete(resourceData, clients)
+	err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 	require.Contains(t, err.Error(), errMsgDeleteServiceEndpoint)
 }
 
@@ -313,8 +314,9 @@ func TestServiceEndpointKubernetesForKubeconfigReadDoesNotSwallowError(t *testin
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 	expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-		EndpointId: kubernetesTestServiceEndpointForKubeconfig.Id,
-		Project:    converter.String(kubernetesTestServiceEndpointProjectID.String()),
+		ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+		EndpointId:   kubernetesTestServiceEndpointForKubeconfig.Id,
+		Project:      converter.String(kubernetesTestServiceEndpointProjectID.String()),
 	}
 	buildClient.
 		EXPECT().
@@ -352,9 +354,9 @@ func TestServiceEndpointKubernetesForKubeconfigDeleteDoesNotSwallowError(t *test
 		EXPECT().
 		DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 		Return(errors.New(errMsgDeleteServiceEndpoint)).
-		Times(1)
+		Times(3)
 
-	err := r.Delete(resourceData, clients)
+	err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 	require.Contains(t, err.Error(), errMsgDeleteServiceEndpoint)
 }
 
@@ -449,8 +451,9 @@ func TestServiceEndpointKubernetesForServiceAccountReadDoesNotSwallowError(t *te
 	clients := &client.AggregatedClient{ServiceEndpointClient: buildClient, Ctx: context.Background()}
 
 	expectedArgs := serviceendpoint.GetServiceEndpointDetailsArgs{
-		EndpointId: kubernetesTestServiceEndpointForServiceAccount.Id,
-		Project:    converter.String(kubernetesTestServiceEndpointProjectID.String()),
+		ActionFilter: &serviceendpoint.ServiceEndpointActionFilterValues.View,
+		EndpointId:   kubernetesTestServiceEndpointForServiceAccount.Id,
+		Project:      converter.String(kubernetesTestServiceEndpointProjectID.String()),
 	}
 	buildClient.
 		EXPECT().
@@ -488,9 +491,9 @@ func TestServiceEndpointKubernetesForServiceAccountDeleteDoesNotSwallowError(t *
 		EXPECT().
 		DeleteServiceEndpoint(clients.Ctx, expectedArgs).
 		Return(errors.New(errMsgDeleteServiceEndpoint)).
-		Times(1)
+		Times(3)
 
-	err := r.Delete(resourceData, clients)
+	err := runWithVirtualTime(t, func() error { return r.Delete(resourceData, clients) })
 	require.Contains(t, err.Error(), errMsgDeleteServiceEndpoint)
 }
 
