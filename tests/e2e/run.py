@@ -59,10 +59,12 @@ class Terraform:
         self.path = path
         self.env = env.copy()
         self.canaries = canaries
+        self.leaked = False
 
     def scan(self, data):
-        require(all(value.encode() not in data for value in self.canaries),
-                "A secret appeared in Terraform output, state or saved plan")
+        # Record failures without breaking teardown, which also reads the state.
+        if any(value.encode() in data for value in self.canaries):
+            self.leaked = True
 
     def cli(self, *args):
         p = subprocess.run(["terraform", *args], cwd=self.path, env=self.env,
@@ -73,8 +75,16 @@ class Terraform:
             self.scan(state.read_bytes())
         if p.returncode:
             # Never stream plans, provider diagnostics or API responses to public logs.
-            errors = re.findall(r"(?:Error: |\b)([A-Z]{2,6}\d{4,}|AADSTS\d+|HTTP \d{3})", p.stderr.decode(errors="replace"))
-            addresses = re.findall(r"with (azuredevops_[a-z0-9_]+\.\w+)", p.stderr.decode(errors="replace"))
+            diagnostic = p.stderr.decode(errors="replace")
+            errors = re.findall(r"\b(?:[A-Z]{2,6}\d{4,}|HTTP \d{3})\b", diagnostic)
+            addresses = re.findall(r"with (azuredevops_[a-z0-9_]+\.\w+)", diagnostic)
+            for label in ("inconsistent result", "inconsistent final plan", "non-null value",
+                          "invalid plan", "permission", "access denied", "not authorized", "forbidden",
+                          "creating variable group", "flattening variable group", "waiting for variable group",
+                          "definitionResourceReference", "looking up variable group", "fail to get variable group",
+                          "plugin did not respond", "provider produced", "not found", "timeout", "403", "401"):
+                if label.lower() in diagnostic.lower():
+                    errors.append(label)
             raise RuntimeError(f"{self.path.name} terraform {args[0]} failed {addresses} {errors}")
         return p.stdout
 
@@ -111,6 +121,7 @@ class Terraform:
             self.plan("delete", managed, destroy=True)
             self.apply()
             require(not self.resources(), "Nonempty state after destroy")
+        require(not self.leaked, "A secret appeared in Terraform output, state or saved plan")
 
 
 def validate(tmp):
@@ -174,6 +185,27 @@ class DevOps:
         require({r["projectReference"]["id"] for r in refs} == {self.projects[k] for k in expected},
                 "Unexpected project shares")
 
+    def recover_groups(self, prefix):
+        # A failed Create can leave an object outside state. Only remove this
+        # identity's exact run-scoped groups in the already verified owner project.
+        path = self.base + "distributedtask/variablegroups"
+        names = {prefix + "-write-only-variable-group", prefix + "-individual-variable-test"}
+        for item in self.get(path)["value"]:
+            if item["name"] not in names:
+                continue
+            ident = int(item["id"])
+            group = self.get(f"{path}/{ident}")
+            principal = self.get("_apis/connectionData")["authenticatedUser"]["id"]
+            require(group["name"] == item["name"] and group["createdBy"]["id"] == principal,
+                    "Refusing to remove a group with unexpected ownership")
+            print("Recovering run-scoped group outside Terraform state", ident)
+            result = subprocess.run(["az", "rest", "--resource", "499b84ac-1321-427f-aa17-267ca6975798",
+                                     "--method", "delete", "--url",
+                                     f"{self.org}/_apis/distributedtask/variablegroups/{ident}"
+                                     f"?projectIds={self.projects['owner']}&api-version=7.1",
+                                     "--only-show-errors"], capture_output=True, timeout=45)
+            require(result.returncode == 0, "Group recovery failed")
+
     def clean(self, prefix):
         for attempt in range(4):
             remaining = []
@@ -220,6 +252,8 @@ def lifecycle(tmp, env):
         print("Created run IDs", {k: v["id"] for k, v in resources.items()})
         api.verify_secrets(resources)
         if os.getenv("E2E_CLEANUP_CHECK") == "true":
+            # Deliberately leave a known group for the orphan recovery check.
+            owner.cli("state", "rm", "azuredevops_variable_group.test")
             raise CleanupCheck()
         owner.plan()
         owner.env["TF_VAR_secret"] = canaries[1]
@@ -269,7 +303,10 @@ def lifecycle(tmp, env):
         try:
             owner.destroy()
         finally:
-            api.clean(prefix)
+            try:
+                api.recover_groups(prefix)
+            finally:
+                api.clean(prefix)
     print("PASS state, backup, console and decompressed plan secret checks")
 
 
