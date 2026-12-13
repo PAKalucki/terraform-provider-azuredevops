@@ -26,8 +26,8 @@ const (
 	defaultWebhookDelivery        = "all"
 )
 
-func ResourceServicehookWebhookTfs() *schema.Resource {
-	resourceSchema := map[string]*schema.Schema{
+func webhookSchema() map[string]*schema.Schema {
+	return map[string]*schema.Schema{
 		"project_id": {
 			Type:         schema.TypeString,
 			Required:     true,
@@ -109,7 +109,10 @@ func ResourceServicehookWebhookTfs() *schema.Resource {
 			Description: "The resource version for the webhook subscription",
 		},
 	}
+}
 
+func ResourceServicehookWebhookTfs() *schema.Resource {
+	resourceSchema := webhookSchema()
 	maps.Copy(resourceSchema, genTfsPublisherSchema())
 
 	return &schema.Resource{
@@ -186,6 +189,10 @@ func resourceServicehookWebhookTfsDelete(d *schema.ResourceData, m interface{}) 
 func expandServicehookWebhookTfs(d *schema.ResourceData) *servicehooks.Subscription {
 	publisherInputs, eventType := expandTfsEventConfig(d)
 
+	return expandWebhook(d, "tfs", publisherInputs, eventType)
+}
+
+func expandWebhook(d *schema.ResourceData, publisher string, publisherInputs map[string]string, eventType string) *servicehooks.Subscription {
 	// Construct consumer inputs
 	consumerInputs := map[string]string{
 		"url":                    writeonly.Get(d, "url").(string),
@@ -236,7 +243,7 @@ func expandServicehookWebhookTfs(d *schema.ResourceData) *servicehooks.Subscript
 		ConsumerId:       converter.String("webHooks"),
 		ConsumerInputs:   &consumerInputs,
 		EventType:        &eventType,
-		PublisherId:      converter.String("tfs"),
+		PublisherId:      converter.String(publisher),
 		PublisherInputs:  &publisherInputs,
 		ResourceVersion:  converter.String(writeonly.Get(d, "resource_version").(string)),
 	}
@@ -245,6 +252,27 @@ func expandServicehookWebhookTfs(d *schema.ResourceData) *servicehooks.Subscript
 func flattenServicehookWebhookTfs(d *schema.ResourceData, subscription *servicehooks.Subscription) {
 	eventType, eventConfig := flattenTfsEventConfig(subscription)
 	d.Set(eventType, eventConfig)
+	flattenWebhookMetadata(d, subscription)
+
+	// Parse HTTP headers
+	if headersString, exists := (*subscription.ConsumerInputs)["httpHeaders"]; exists && headersString != "" {
+		headers := make(map[string]string)
+		// Split by newlines and parse key:value pairs
+		for _, line := range strings.Split(headersString, "\n") {
+			if line != "" {
+				parts := strings.SplitN(line, ":", 2)
+				if len(parts) == 2 {
+					headers[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
+				}
+			}
+		}
+		if len(headers) > 0 {
+			d.Set("http_headers", headers)
+		}
+	}
+}
+
+func flattenWebhookMetadata(d *schema.ResourceData, subscription *servicehooks.Subscription) {
 	d.Set("project_id", (*subscription.PublisherInputs)["projectId"])
 	d.Set("url", (*subscription.ConsumerInputs)["url"])
 
@@ -265,22 +293,5 @@ func flattenServicehookWebhookTfs(d *schema.ResourceData, subscription *serviceh
 			value = defaultWebhookDelivery
 		}
 		d.Set(field, value)
-	}
-
-	// Parse HTTP headers
-	if headersString, exists := (*subscription.ConsumerInputs)["httpHeaders"]; exists && headersString != "" {
-		headers := make(map[string]string)
-		// Split by newlines and parse key:value pairs
-		for _, line := range strings.Split(headersString, "\n") {
-			if line != "" {
-				parts := strings.SplitN(line, ":", 2)
-				if len(parts) == 2 {
-					headers[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
-				}
-			}
-		}
-		if len(headers) > 0 {
-			d.Set("http_headers", headers)
-		}
 	}
 }
