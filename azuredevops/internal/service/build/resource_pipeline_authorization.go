@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
@@ -80,11 +82,24 @@ func parsePipelineAuthorizationId(id string) (*pipelineAuthorizationId, error) {
 			return nil, fmt.Errorf("invalid id, unknown optional key %s", k)
 		}
 	}
+	if err := output.validate(); err != nil {
+		return nil, err
+	}
 	return &output, nil
 }
 
 func ResourcePipelineAuthorization() *schema.Resource {
 	return &schema.Resource{
+		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+			if d.NewValueKnown("type") && d.NewValueKnown("resource_id") {
+				id := pipelineAuthorizationId{typ: d.Get("type").(string), resourceId: d.Get("resource_id").(string)}
+				if v, ok := d.GetOk("pipeline_project_id"); ok {
+					id.pipelineProjectId = converter.String(v.(string))
+				}
+				return id.validate()
+			}
+			return nil
+		},
 		Create: resourcePipelineAuthorizationCreateUpdate,
 		Read:   resourcePipelineAuthorizationRead,
 		Delete: resourcePipelineAuthorizationDelete,
@@ -115,7 +130,7 @@ func ResourcePipelineAuthorization() *schema.Resource {
 				Type:         schema.TypeString,
 				Required:     true,
 				ForceNew:     true,
-				ValidateFunc: validation.StringInSlice([]string{"endpoint", "queue", "variablegroup", "environment", "repository"}, false),
+				ValidateFunc: validation.StringInSlice([]string{"endpoint", "queue", "variablegroup", "securefile", "environment", "repository"}, false),
 			},
 			"pipeline_id": {
 				Type:         schema.TypeInt,
@@ -207,6 +222,9 @@ func resourcePipelineAuthorizationDelete(d *schema.ResourceData, m interface{}) 
 
 func setPipelineAuthorization(d *schema.ResourceData, clients *client.AggregatedClient, authorized bool) error {
 	id := pipelineAuthorizationFromData(d)
+	if err := id.validate(); err != nil {
+		return err
+	}
 	target := id.target()
 	grant := &pipelinepermissions.ResourcePipelinePermissions{}
 	if id.pipelineId != nil {
@@ -252,6 +270,23 @@ func resourcePipelineAuthorizationRead(d *schema.ResourceData, m interface{}) er
 	// pipeline-specific deletion into a request to revoke all pipelines.
 	if !granted {
 		d.SetId("")
+	}
+	return nil
+}
+
+func (id pipelineAuthorizationId) validate() error {
+	if id.typ != "securefile" {
+		return nil
+	}
+	parsed, err := uuid.Parse(id.resourceId)
+	if err != nil || parsed == uuid.Nil || !strings.EqualFold(parsed.String(), id.resourceId) {
+		return fmt.Errorf("securefile resource_id must be the secure file GUID")
+	}
+	if id.pipelineProjectId != nil {
+		return fmt.Errorf("secure files are project scoped, omit pipeline_project_id")
+	}
+	if id.pipelineId != nil && *id.pipelineId < 1 {
+		return fmt.Errorf("pipeline_id must be positive")
 	}
 	return nil
 }

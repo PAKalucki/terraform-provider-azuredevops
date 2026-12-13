@@ -92,6 +92,21 @@ resource "azuredevops_pipeline_authorization" "example" {
 }
 ```
 
+### Authorize a secure file
+
+```hcl
+resource "azuredevops_pipeline_authorization" "file" {
+  project_id  = var.project_id
+  type        = "securefile"
+  resource_id = var.file_id
+  pipeline_id = 42
+}
+```
+
+Use the file GUID in the same project and omit `pipeline_project_id`. Omitting `pipeline_id` grants access to **all pipelines** in that project. Prefer a single pipeline. Destroy revokes only the configured grant. File contents, uploads, replacement and file deletion remain outside this resource.
+
+Import a grant with `PROJECT_GUID/securefile/FILE_GUID;pipeline_id=42` or use `PROJECT_GUID/securefile/FILE_GUID` for an all-pipelines grant. Quote the full ID in your shell.
+
 ## Argument Reference
 
 The following arguments are supported:
@@ -100,7 +115,7 @@ The following arguments are supported:
 
 * `resource_id` - (Required) The ID of the resource to authorize. Changing this forces a new resource to be created
 
-* `type` - (Required) The type of the resource to authorize. Possible values are: `endpoint`, `queue`, `variablegroup`, `environment`, `repository`. Changing this forces a new resource to be created
+* `type` - (Required) The type of the resource to authorize. Possible values are: `endpoint`, `queue`, `variablegroup`, `securefile`, `environment`, `repository`. Changing this forces a new resource to be created
 
 ~> **Note** `repository` is for AzureDevOps repository. To authorize repository other than 
     Azure DevOps like GitHub you need to use service connection(`endpoint`)  to connect and authorize.      
