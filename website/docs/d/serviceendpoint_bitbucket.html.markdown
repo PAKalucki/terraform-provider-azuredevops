@@ -76,6 +76,6 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 * `read` - (Defaults to 5 minute) Used when retrieving the Bitbucket Service Endpoint.
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **vso.serviceendpoint**: Grants the ability to read service endpoints.

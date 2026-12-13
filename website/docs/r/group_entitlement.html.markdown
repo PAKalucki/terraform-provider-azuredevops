@@ -70,6 +70,6 @@ The resource allows the import via the ID of a group entitlement, which is a UUI
 terraform import azuredevops_group_entitlement.example 00000000-0000-0000-0000-000000000000
 ```
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **Member Entitlement Management**: Read & Write

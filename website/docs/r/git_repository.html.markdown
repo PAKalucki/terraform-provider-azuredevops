@@ -327,5 +327,5 @@ or
 terraform import azuredevops_git_repository.example projectName/00000000-0000-0000-0000-000000000000
 ```
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 - **Code**: Read, Create, & Manage.

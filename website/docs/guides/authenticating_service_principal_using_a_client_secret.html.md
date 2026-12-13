@@ -7,7 +7,7 @@ description: |-
 
 # Azure DevOps Provider: Authenticating to a Service Principal with a Client Secret
 
-The Azure DevOps provider supports service principals through a variety of authentication methods, including client secrets.
+Prefer [workload identity federation](authenticating_service_principal_using_an_oidc_token.html) for new automation. Client secrets remain supported for existing service principals.
 
 ## Service Principal Configuration
 

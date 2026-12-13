@@ -85,6 +85,6 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 The resource does not support import.
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **vso.project_write**:	Grants the ability to read and update projects and teams. 

@@ -183,7 +183,7 @@ or
 terraform import azuredevops_variable_group.example 00000000-0000-0000-0000-000000000000/10
 ```
 
-## PAT permissions
+## Legacy PAT scopes (deprecated)
 
 - The [variable group API](https://learn.microsoft.com/en-us/rest/api/azure/devops/distributedtask/variablegroups/add?view=azure-devops-rest-7.1) documents `vso.variablegroups_manage` for creation and management.
 - Terraform also reads pipeline authorization and can change it through `allow_access`. The [project resource authorization API](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/authorizedresources/authorize-project-resources?view=azure-devops-rest-7.1) lists `vso.build_execute` and `vso.pipelineresources_manage`.

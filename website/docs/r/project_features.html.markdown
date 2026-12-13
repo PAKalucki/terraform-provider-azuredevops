@@ -76,4 +76,6 @@ terraform import azuredevops_project_features.example-features 00000000-0000-000
 
 ## Permissions
 
-Microsoft lists [Project Administrators membership](https://learn.microsoft.com/en-us/azure/devops/organizations/settings/set-services?view=azure-devops) for turning project services on or off. Token scope and the permissions of the identity are separate checks. Project & Team management access alone can still result in an authorization error. The minimum PAT scope combination for feature changes remains [under investigation](https://github.com/PAKalucki/terraform-provider-azuredevops/issues/42).
+Microsoft lists [Project Administrators membership](https://learn.microsoft.com/en-us/azure/devops/organizations/settings/set-services?view=azure-devops) for turning project services on or off. Check the Azure DevOps permissions of the managed identity or signed-in user running Terraform. Reading feature states does not establish permission to change them.
+
+Provider PATs are deprecated. The minimum scopes for changing features are [unverified](https://github.com/PAKalucki/terraform-provider-azuredevops/issues/42).

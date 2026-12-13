@@ -52,16 +52,15 @@ func ComputeProjectQualifiedResourceImportID(resourceNode string) resource.Impor
 
 // PreCheck checks that the requisite environment variables are set
 func PreCheck(t *testing.T, additionalEnvVars *[]string) {
-	requiredEnvVars := []string{
-		"AZDO_ORG_SERVICE_URL",
-		"AZDO_PERSONAL_ACCESS_TOKEN",
-	}
+	// Let the provider select credentials. A specific test may still need a
+	// separate credential for the service connection it creates.
+	requiredEnvVars := []string{"AZDO_ORG_SERVICE_URL"}
 	if additionalEnvVars != nil {
 		requiredEnvVars = append(requiredEnvVars, *additionalEnvVars...)
 	}
 	missing := false
 	for _, variable := range requiredEnvVars {
-		if _, ok := os.LookupEnv(variable); !ok {
+		if strings.TrimSpace(os.Getenv(variable)) == "" {
 			missing = true
 			t.Errorf("`%s` must be set for this acceptance test!", variable)
 		}

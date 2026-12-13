@@ -88,6 +88,12 @@ gh workflow run e2e.yml --ref main -f cleanup_check=true
 gh workflow run e2e.yml --ref main -f cleanup_check=false
 ```
 
+Both runs start with a read-only Go acceptance test, `TestAccProviderIdentityReads`.
+The provider resolves the project's Readers group and verifies its Git read
+permission, then reads all five project feature settings twice. The test only
+invokes read callbacks. It never writes an ACL, toggles a service or requires
+project administration. Both subtests must pass before the lifecycle begins.
+
 The first run detaches one disposable variable group from state to exercise
 recovery. The normal run checks an empty plan, changes the ephemeral input
 without changing its revision, then rotates five write-only inputs in place.
@@ -126,8 +132,10 @@ a delegated cleanup path. GitHub OIDC login alone does not test pipeline login.
 Acceptance tests in `azuredevops/internal/acceptancetests` create, update and
 delete real resources when `TF_ACC=1`. Use a disposable organization and select
 the test explicitly. Read its prerequisites and cleanup behavior first.
-Authentication requirements vary by test; see the
-[provider authentication documentation](../website/docs/index.html.markdown).
+Set `AZDO_ORG_SERVICE_URL` and use the same [provider authentication](../website/docs/index.html.markdown#authentication)
+as a normal Terraform run. For local work, use `az login` and `ARM_USE_CLI=true`.
+The shared precheck requires no PAT. A test creating a credential-bearing service
+connection may require its own separate token.
 
 For example, the managed identity acceptance test requires the variables
 listed in [its source](../azuredevops/internal/acceptancetests/resource_serviceendpoint_workload_identity_test.go),

@@ -104,7 +104,7 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 * `read` - (Defaults to 5 minutes) Used when retrieving security namespaces.
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **Project & Team**: Read
 

@@ -68,6 +68,6 @@ or
 terraform import azuredevops_user_entitlement.example "example@example.com"
 ```
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **Member Entitlement Management**: Read & Write

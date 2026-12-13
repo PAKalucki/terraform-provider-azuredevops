@@ -62,6 +62,6 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 * `read` - (Defaults to 5 minute) Used when retrieving the Team.
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **vso.project**:	Grants the ability to read projects and teams.

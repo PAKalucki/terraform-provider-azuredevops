@@ -95,7 +95,7 @@ Azure DevOps Variable group variables can be imported using the `project ID/vari
 terraform import azuredevops_variable_group_variable.example 00000000-0000-0000-0000-000000000000/0/key1
 ```
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **Variable Groups**: Read, Create, & Manage
 

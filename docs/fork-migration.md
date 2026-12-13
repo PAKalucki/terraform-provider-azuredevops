@@ -1,5 +1,15 @@
 # Migrating to this fork
 
+This fork targets Azure DevOps Services. Azure DevOps Server and TFS installations are outside its support scope.
+
+## Choose a provider identity
+
+For automation, use a user-assigned managed identity with OIDC federation or an identity attached to the Azure host. For local work, sign in with `az login` and set `use_cli = true`. Check the [authentication order](../website/docs/index.html.markdown#authentication), including `ARM_*` variables shared with other providers. A different caller may have different access to projects and resources.
+
+Provider PATs are deprecated. Follow the [PAT migration guide](../website/docs/guides/authenticating_using_the_personal_access_token.html.md) and review a refreshed plan before making changes. Authentication changes alone require no state migration. If you also switch providers, verify each change separately.
+
+## Switch the provider address
+
 Use the fork's provider address `pakalucki/azuredevops`. Before changing an
 existing workspace, take a state backup and record the upstream provider version.
 Ensure the fork version is available through the Registry or your installation

@@ -78,7 +78,7 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 * `read` - (Defaults to 30 minute) Used when retrieving the Group.
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **Graph**: Read
 - **Work Items**: Read

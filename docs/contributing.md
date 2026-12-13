@@ -5,6 +5,11 @@ Contributions are welcome through issues and pull requests in
 Contributions are made under the repository's MIT license. Preserve upstream
 attribution and dependency notices. Disclose AI assistance in contributions.
 
+This fork targets Azure DevOps Services. Prioritize managed identities and
+signed-in users. Keep PAT compatibility during deprecation and preserve tests
+for shared code. Azure DevOps Server, TFS and PAT-specific investigations are
+outside the support scope.
+
 ## Local development
 
 Use the Go version required by `go.mod`; Terraform 1.11+ is needed for write-only

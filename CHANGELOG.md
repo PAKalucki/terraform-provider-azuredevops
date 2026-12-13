@@ -2,12 +2,16 @@
 
 ## Unreleased
 
+- Support Azure DevOps Services only. Azure DevOps Server and TFS are outside the fork's test and support scope.
+- Deprecate provider `personal_access_token` and `AZDO_PERSONAL_ACCESS_TOKEN`. Existing PAT-only configurations still work with warnings. See [migration steps](website/docs/guides/authenticating_using_the_personal_access_token.html.md) before upgrading.
+- Prefer explicitly selected OIDC, managed identity or Azure CLI over environment PATs. Combining a PAT argument with an enabled identity selector now fails. Service principal credentials take precedence over an environment PAT, and failed credentials no longer fall back to an implicit Azure CLI session.
+- Remove the blanket PAT requirement for Go acceptance tests. Check Git permissions and project features using the existing federated identity.
 - Recognize empty and wrapped Azure DevOps 404 responses during refresh and cleanup.
 - Handle absent project references on generic endpoint lookup and reject ambiguous endpoint names.
 - Validate project-qualified numeric imports before lookup and clarify reviewer and approver group IDs.
 - Handle incomplete Graph group and storage key responses without panicking.
 - Reuse Azure CLI tokens per provider instance and improve discovery and authentication errors.
-- Restore HCP Terraform workload identity tokens. With `use_oidc = true`, failed OIDC authentication stops instead of falling back to another identity. A configured PAT still takes precedence.
+- Restore HCP Terraform workload identity tokens. With `use_oidc = true`, failed OIDC authentication stops instead of falling back to another identity.
 - Remove obsolete development presets, build/install scripts, CI examples and the unused OIDC workflow.
 - Consolidate development commands and update contributor, testing and debugging guidance.
 

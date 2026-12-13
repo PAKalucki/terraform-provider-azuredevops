@@ -40,6 +40,8 @@ def secret_paths(block, prefix=""):
 
 
 def check_schema(schema):
+    pat = schema["provider"]["block"]["attributes"]["personal_access_token"]
+    require(pat.get("deprecated") and pat.get("sensitive"), "Provider PAT must be deprecated and sensitive")
     expected = set()
     for line in (ROOT / "docs/write-only-secrets.md").read_text().splitlines():
         if line.startswith("| `azuredevops_"):
@@ -180,12 +182,23 @@ def validate(tmp):
     config.write_text('provider_installation {\n dev_overrides {\n "pakalucki/azuredevops" = '
                       + json.dumps(str(binary)) + '\n }\n direct {}\n}\n')
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("TF_", "ARM_", "AZDO_", "AZURE_", "ACTIONS_ID_TOKEN_"))}
+           if not k.startswith(("TF_", "TFC_", "ARM_", "AZDO_", "AZURE_", "ACTIONS_ID_TOKEN_"))
+           and k not in {"SYSTEM_ACCESSTOKEN", "SYSTEM_OIDCREQUESTURI"}}
     env.update(TF_CLI_CONFIG_FILE=str(config), TF_IN_AUTOMATION="1", CHECKPOINT_DISABLE="1")
     for fixture in (HERE, HERE / "share", HERE / "draft", HERE / "setup", ROOT / "examples/fork-acceptance"):
         cli = Terraform(tmp / ("validate-" + fixture.name), fixture, env, [])
         cli.cli("validate", "-no-color")
     check_schema(json.loads(cli.cli("providers", "schema", "-json"))["provider_schemas"][SOURCE])
+    # Terraform renders the source line selected by an SDK warning. Check the
+    # actual CLI output, including stderr, using only a synthetic credential.
+    canary = secrets.token_hex(32)
+    legacy = Terraform(tmp / "legacy", HERE / "draft", env, [canary])
+    (legacy.path / "provider.tf").write_text(
+        'provider "azuredevops" {\n  personal_access_token = "' + canary + '"\n}\n')
+    output = legacy.cli("validate", "-no-color")
+    require(not legacy.leaked and b"personal_access_token is deprecated" in output,
+            "Expected a provider PAT warning without the sensitive argument line")
+    print("PASS provider PAT deprecation warning")
     return env
 
 
@@ -271,6 +284,24 @@ class CleanupCheck(Exception):
     """Simulated exception to prove that failure cleanup runs."""
 
 
+def identity_reads(env, project):
+    # The Git permissions resource has no importer. Exercise both Read callbacks
+    # directly, without adopting or changing the project's shared settings.
+    test = "TestAccProviderIdentityReads"
+    result = subprocess.run(
+        ["go", "test", "-json", "-count=1", "-run", f"^{test}$", "./azuredevops/internal/acceptancetests"],
+        cwd=ROOT, env=dict(env, TF_ACC="1", AZDO_E2E_READ_PROJECT_ID=str(UUID(project))),
+        capture_output=True, timeout=240)
+    # Check explicit pass events so a skipped or renamed test cannot pass CI.
+    # Keep SDK errors, identifiers and assertion values out of the public log.
+    passed = {event.get("Test") for event in map(json.loads, result.stdout.splitlines())
+              if event.get("Action") == "pass"}
+    for check in ("GitPermissions", "ProjectFeatures"):
+        require(f"{test}/{check}" in passed, f"Missing successful identity read for {check}")
+        print(f"PASS managed identity read for {check}")
+    require(result.returncode == 0 and test in passed, "Identity read suite failed")
+
+
 def lifecycle(tmp, env):
     require(os.getenv("GITHUB_REF") == "refs/heads/main" and os.getenv("ARM_USE_OIDC") == "true"
             and os.getenv("ARM_USE_CLI") == "false", "Live checks require main and OIDC")
@@ -284,6 +315,7 @@ def lifecycle(tmp, env):
     api = DevOps(env["AZDO_ORG_SERVICE_URL"], json.loads(projects), os.environ["E2E_REPOSITORY"])
     api.identity = str(UUID(os.environ["E2E_IDENTITY"]))
     api.clean(prefix)
+    identity_reads(env, api.projects["owner"])
     draft = Terraform(tmp / "draft", HERE / "draft", env, [])
     draft.env.update(TF_VAR_org=api.org, TF_VAR_owner=api.projects["owner"])
     draft.plan("create", {f'azuredevops_serviceendpoint_workload_identity.smoke["{kind}"]'

@@ -98,6 +98,6 @@ Azure DevOps groups can be imported using the group identity descriptor, e.g.
 terraform import azuredevops_group.example aadgp.Uy0xLTktMTU1MTM3NDI0NS0xMjA0NDAwOTY5LTI0MDI5ODY0MTMtMjE3OTQwODYxNi0zLTIxNjc2NjQyNTMtMzI1Nzg0NDI4OS0yMjU4MjcwOTc0LTI2MDYxODY2NDU
 ```
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **Project & Team**: Read, Write, & Manage

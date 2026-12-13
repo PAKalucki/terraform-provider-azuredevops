@@ -6,7 +6,9 @@ about: Report a reproducible problem with the community provider.
 ### Environment
 
 <!-- Include Terraform version, provider source address (pakalucki/azuredevops),
-provider version and affected resources/data sources. -->
+provider version, affected resources/data sources and sign-in method (OIDC,
+managed identity or Azure CLI). This fork targets Azure DevOps Services.
+Server/TFS and PAT-specific investigations are outside the support scope. -->
 
 ### Configuration and reproduction steps
 

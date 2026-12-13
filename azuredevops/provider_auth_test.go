@@ -17,7 +17,9 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +27,14 @@ import (
 // Never use credentials from the environment running the tests.
 func authData(t *testing.T, values map[string]interface{}) *schema.ResourceData {
 	t.Helper()
+	clearAuthEnv(t)
+	return schema.TestResourceDataRaw(t, Provider().Schema, values)
+}
+
+func clearAuthEnv(t *testing.T) {
+	t.Helper()
 	for _, name := range []string{
+		"IDENTITY_ENDPOINT", "IDENTITY_HEADER", "IDENTITY_SERVER_THUMBPRINT", "MSI_ENDPOINT", "MSI_SECRET", "IMDS_ENDPOINT",
 		"AZDO_PERSONAL_ACCESS_TOKEN", "ARM_CLIENT_ID", "ARM_CLIENT_ID_FILE_PATH", "AZURE_CLIENT_ID",
 		"ARM_TENANT_ID", "AZURE_TENANT_ID", "ARM_AUXILIARY_TENANT_IDS",
 		"ARM_CLIENT_SECRET", "AZURE_CLIENT_SECRET", "ARM_CLIENT_SECRET_PATH", "ARM_CLIENT_SECRET_FILE_PATH",
@@ -38,7 +47,6 @@ func authData(t *testing.T, values map[string]interface{}) *schema.ResourceData 
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
-	return schema.TestResourceDataRaw(t, Provider().Schema, values)
 }
 
 func stubCLI(t *testing.T, script string) string {
@@ -135,9 +143,10 @@ func TestProviderTFCWorkloadIdentity(t *testing.T) {
 		"client_id": "00000000-0000-0000-0000-000000000002",
 	})
 	t.Setenv("TFC_WORKLOAD_IDENTITY_TOKEN", "fixture-assertion")
+	t.Setenv("AZDO_PERSONAL_ACCESS_TOKEN", "stale")
 	ap, err := GetAuthProvider(t.Context(), d)
 	require.NoError(t, err)
-	require.NotNil(t, ap)
+	require.IsType(t, azuredevops.NewAuthProviderAAD(nil, policy.TokenRequestOptions{}), ap)
 }
 
 func TestProviderIncompleteOIDC(t *testing.T) {
@@ -274,10 +283,11 @@ func TestProviderOIDCPrecedence(t *testing.T) {
 	require.False(t, opts.UseOIDCToken)
 	require.True(t, opts.UseAzureCLI)
 
-	d = authData(t, map[string]interface{}{"personal_access_token": "fixture", "use_oidc": true})
-	ap, err := GetAuthProvider(t.Context(), d)
-	require.NoError(t, err)
-	require.IsType(t, azuredevops.NewAuthProviderPAT("fixture"), ap)
+	t.Setenv("AZDO_PERSONAL_ACCESS_TOKEN", "stale")
+	d = schema.TestResourceDataRaw(t, Provider().Schema, map[string]interface{}{"use_oidc": true})
+	t.Setenv("TFC_WORKLOAD_IDENTITY_TOKEN", "")
+	_, err = GetAuthProvider(t.Context(), d)
+	require.ErrorContains(t, err, "use_oidc requires")
 }
 
 func TestProviderDiscoveryUnavailable(t *testing.T) {
@@ -293,4 +303,132 @@ func TestProviderDiscoveryUnavailable(t *testing.T) {
 	_, diags = providerConfigure()(ctx, d)
 	require.True(t, diags.HasError())
 	require.Contains(t, diags[0].Summary, "context canceled")
+}
+
+func TestProviderIdentitySelection(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values map[string]any
+		env    map[string]string
+		want   string
+	}{
+		{"default CLI", nil, nil, "cli"},
+		{"disabled CLI", map[string]any{"use_cli": false}, nil, "error"},
+		{"disabled CLI environment", nil, map[string]string{"ARM_USE_CLI": "false"}, "error"},
+		{"explicit CLI", map[string]any{"use_cli": true, "client_certificate_path": "ignored"}, map[string]string{"AZDO_PERSONAL_ACCESS_TOKEN": "stale"}, "cli"},
+		{"environment CLI", nil, map[string]string{"ARM_USE_CLI": "true", "AZDO_PERSONAL_ACCESS_TOKEN": "stale"}, "cli"},
+		{"explicit PAT", map[string]any{"personal_access_token": "fixture"}, nil, "pat"},
+		{"environment PAT", nil, map[string]string{"AZDO_PERSONAL_ACCESS_TOKEN": "fixture"}, "pat"},
+		{"PAT without CLI", map[string]any{"use_cli": false}, map[string]string{"AZDO_PERSONAL_ACCESS_TOKEN": "fixture"}, "pat"},
+		{"invalid client certificate", map[string]any{"client_certificate_path": "missing"}, map[string]string{"AZDO_PERSONAL_ACCESS_TOKEN": "stale"}, "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearAuthEnv(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			d := schema.TestResourceDataRaw(t, Provider().Schema, tc.values)
+			ap, err := GetAuthProvider(t.Context(), d)
+			if tc.want == "error" {
+				require.Error(t, err)
+				require.Nil(t, ap)
+				return
+			}
+			require.NoError(t, err)
+			switch tc.want {
+			case "cli":
+				require.IsType(t, &cliAuth{}, ap)
+			case "pat":
+				require.Equal(t, azuredevops.NewAuthProviderPAT("fixture"), ap)
+			}
+		})
+	}
+}
+
+func TestProviderPATDeprecation(t *testing.T) {
+	clearAuthEnv(t)
+	diags := Provider().Validate(terraform.NewResourceConfigRaw(map[string]any{"personal_access_token": "synthetic-pat"}))
+	require.Len(t, diags, 1)
+	require.Equal(t, diag.Warning, diags[0].Severity)
+	require.Contains(t, diags[0].Summary+diags[0].Detail, "use_msi")
+	require.NotContains(t, fmt.Sprint(diags), "synthetic-pat")
+
+	for _, selector := range []string{"use_msi", "use_oidc", "use_cli"} {
+		d := authData(t, map[string]any{"personal_access_token": "synthetic-pat", selector: true})
+		_, err := GetAuthProvider(t.Context(), d)
+		require.ErrorContains(t, err, "conflicts")
+		require.NotContains(t, err.Error(), "synthetic-pat")
+	}
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	t.Setenv("AZDO_PERSONAL_ACCESS_TOKEN", "synthetic-pat")
+	for _, cli := range []bool{false, true} {
+		if cli {
+			stubCLI(t, fmt.Sprintf(`echo '{"accessToken":"fixture","expires_on":%d}'`, time.Now().Add(time.Hour).Unix()))
+		}
+		d := schema.TestResourceDataRaw(t, Provider().Schema, map[string]any{"org_service_url": server.URL, "use_cli": cli})
+		_, diags := providerConfigure()(t.Context(), d)
+		require.True(t, diags.HasError())
+		require.Len(t, diags, 2)
+		require.Equal(t, diag.Warning, diags[1].Severity)
+		require.Contains(t, diags[1].Summary, "AZDO_PERSONAL_ACCESS_TOKEN")
+		require.Equal(t, cli, strings.Contains(diags[1].Summary, "Ignoring"))
+		require.NotContains(t, fmt.Sprint(diags), "synthetic-pat")
+	}
+}
+
+func TestProviderManagedIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, clientID string
+		fail           bool
+	}{
+		{"system assigned", "", false},
+		{"user assigned", "00000000-0000-0000-0000-000000000001", false},
+		{"unavailable", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearAuthEnv(t)
+			var requests atomic.Int32
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.URL.Query().Get("client_id") != tc.clientID || r.URL.Query().Get("resource") != strings.TrimSuffix(devOpsScope, "/.default") {
+					t.Error("unexpected managed identity or audience")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if tc.fail {
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"error":"unavailable"}`)
+					return
+				}
+				// Keep the token inside MSAL's refresh window so the process-wide
+				// cache cannot satisfy the next test's request.
+				fmt.Fprintf(w, `{"access_token":"host-token","token_type":"Bearer","expires_on":"%d"}`, time.Now().Add(time.Minute).Unix())
+			}))
+			defer host.Close()
+			t.Setenv("IDENTITY_ENDPOINT", host.URL)
+			t.Setenv("IDENTITY_HEADER", "fixture")
+			t.Setenv("ARM_USE_MSI", "true")
+			t.Setenv("AZDO_PERSONAL_ACCESS_TOKEN", "stale")
+			if tc.clientID != "" {
+				t.Setenv("ARM_CLIENT_ID", tc.clientID)
+			}
+			d := schema.TestResourceDataRaw(t, Provider().Schema, map[string]any{"use_cli": true, "client_secret": "ignored"})
+			opts, err := credentialOptions(d)
+			require.NoError(t, err)
+			require.True(t, opts.UseMSI)
+			require.False(t, opts.UseAzureCLI || opts.UseClientSecret || opts.UseClientCert)
+			auth, err := GetAuthProvider(t.Context(), d)
+			require.NoError(t, err)
+			got, err := auth.GetAuth(t.Context())
+			require.Positive(t, requests.Load())
+			if tc.fail {
+				require.Error(t, err)
+				require.Empty(t, got)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "Bearer host-token", got)
+			}
+		})
+	}
 }

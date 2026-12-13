@@ -126,6 +126,6 @@ terraform import azuredevops_build_definition_permissions.example '00000000-0000
 
 Import reads the principal's recognized explicit `Allow` and `Deny` actions and sets `replace` to its default of `true`. Inherited permissions and unknown bits stay outside Terraform management. An entry with no recognized explicit actions cannot be imported. Review the imported actions before applying changes or destroying the resource.
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **Project & Team**: vso.security_manage - Grants the ability to read, write, and manage security permissions.

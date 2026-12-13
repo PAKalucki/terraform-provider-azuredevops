@@ -7,7 +7,7 @@ description: |-
 
 # Data Source: azuredevops_identity_group
 
-Use this data source to access information about an existing Group within Azure DevOps On-Premise(Azure DevOps Server).
+Use this data source to access information about a group in Azure DevOps Services through the identity API.
 
 ## Example Usage
 

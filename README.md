@@ -2,7 +2,11 @@
 
 An independently maintained fork by [PAKalucki](https://github.com/PAKalucki), derived from [Microsoft's Azure DevOps provider](https://github.com/microsoft/terraform-provider-azuredevops). This project is not affiliated with or endorsed by Microsoft or HashiCorp.
 
-This fork includes:
+This provider supports **Azure DevOps Services**. On-premises Azure DevOps Server and TFS are out of scope.
+
+Use a **managed identity** for automation and your **Azure CLI user** for interactive work. Provider personal access tokens (PATs) are deprecated. See [authentication and precedence](website/docs/index.html.markdown#authentication) and [migration from PATs](website/docs/guides/authenticating_using_the_personal_access_token.html.md).
+
+## Fork features
 
 - Native Azure DevOps workload-identity service connections using app registrations or managed identities (the author's upstream PR [#1622](https://github.com/microsoft/terraform-provider-azuredevops/pull/1622)).
 - Service connection sharing and unsharing through `azuredevops_serviceendpoint_project_permissions`, addressing upstream issue [#1031](https://github.com/microsoft/terraform-provider-azuredevops/issues/1031).

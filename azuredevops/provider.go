@@ -43,6 +43,8 @@ import (
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 )
 
+const patDeprecation = "Use workload identity federation (use_oidc), a managed identity (use_msi), or an Azure CLI user signed in with az login (use_cli)."
+
 // Provider - The top level Azure DevOps Provider definition.
 func Provider() *schema.Provider {
 	p := &schema.Provider{
@@ -238,20 +240,20 @@ func Provider() *schema.Provider {
 				Type:        schema.TypeString,
 				Optional:    true,
 				DefaultFunc: schema.EnvDefaultFunc("AZDO_ORG_SERVICE_URL", nil),
-				Description: "The url of the Azure DevOps instance which should be used.",
+				Description: "The Azure DevOps Services organization URL, e.g. https://dev.azure.com/my-org.",
 			},
 			"personal_access_token": {
 				Type:        schema.TypeString,
 				Optional:    true,
-				DefaultFunc: schema.EnvDefaultFunc("AZDO_PERSONAL_ACCESS_TOKEN", nil),
-				Description: "The personal access token which should be used.",
+				Deprecated:  patDeprecation,
+				Description: "Deprecated personal access token for provider authentication.",
 				Sensitive:   true,
 			},
 			"client_id": {
 				Type:         schema.TypeString,
 				Optional:     true,
 				DefaultFunc:  schema.MultiEnvDefaultFunc([]string{"ARM_CLIENT_ID", "AZURE_CLIENT_ID"}, nil),
-				Description:  "The service principal client id which should be used for AAD auth.",
+				Description:  "Client ID of the user-assigned managed identity or service principal.",
 				ValidateFunc: validation.IsUUID,
 			},
 			"client_id_file_path": {
@@ -346,19 +348,19 @@ func Provider() *schema.Provider {
 				Type:        schema.TypeBool,
 				Optional:    true,
 				DefaultFunc: schema.EnvDefaultFunc("ARM_USE_OIDC", nil),
-				Description: "Use an OIDC token to authenticate to a service principal. Defaults to `false`.",
+				Description: "Use OIDC federation with a managed identity or service principal. Defaults to `false`.",
 			},
 			"use_cli": {
 				Type:        schema.TypeBool,
 				Optional:    true,
-				DefaultFunc: schema.EnvDefaultFunc("ARM_USE_CLI", true),
-				Description: "Use Azure CLI to authenticate. Defaults to `true`.",
+				DefaultFunc: schema.EnvDefaultFunc("ARM_USE_CLI", nil),
+				Description: "Use the signed-in Azure CLI identity. Enabled by default when no other credential is configured.",
 			},
 			"use_msi": {
 				Type:        schema.TypeBool,
 				Optional:    true,
 				DefaultFunc: schema.EnvDefaultFunc("ARM_USE_MSI", nil),
-				Description: "Use an Azure Managed Service Identity. Defaults to `false`.",
+				Description: "Use the Azure host's managed identity. Set client_id for a user-assigned identity. Defaults to `false`.",
 			},
 		},
 	}
@@ -378,13 +380,23 @@ func providerConfigure() schema.ConfigureContextFunc {
 			return nil, diag.FromErr(err)
 		}
 
+		// Terraform warns during validation for the deprecated argument. An
+		// environment-only PAT never appears in the configuration.
+		var warnings diag.Diagnostics
+		if os.Getenv("AZDO_PERSONAL_ACCESS_TOKEN") != "" && d.Get("personal_access_token") == "" {
+			summary := "AZDO_PERSONAL_ACCESS_TOKEN is deprecated"
+			if _, selected := authProvider.(azuredevops.AuthProviderPAT); !selected {
+				summary = "Ignoring deprecated AZDO_PERSONAL_ACCESS_TOKEN because Azure authentication was selected"
+			}
+			warnings = append(warnings, diag.Diagnostic{Severity: diag.Warning, Summary: summary, Detail: patDeprecation})
+		}
 		organizationUrl := d.Get("org_service_url").(string)
 		azdoClient, err := client.GetAzdoClient(ctx, authProvider, organizationUrl)
 		if err != nil {
-			return nil, diag.FromErr(clientErrorHandle(err))
+			return nil, append(diag.FromErr(clientErrorHandle(err)), warnings...)
 		}
 
-		return azdoClient, nil
+		return azdoClient, warnings
 	}
 }
 
@@ -407,15 +419,19 @@ func clientErrorHandle(err error) error {
 	case http.StatusForbidden:
 		return errors.New("Azure DevOps discovery returned HTTP 403. Check the identity's organization permissions and token scopes")
 	case http.StatusNotFound:
-		return errors.New("Azure DevOps discovery returned HTTP 404. Check the organization or collection URL in org_service_url")
+		return errors.New("Azure DevOps discovery returned HTTP 404. Check the organization URL in org_service_url")
 	default:
 		return fmt.Errorf("Azure DevOps discovery returned HTTP %d", *sdkErr.StatusCode)
 	}
 }
 
 func GetAuthProvider(ctx context.Context, d *schema.ResourceData) (azuredevops.AuthProvider, error) {
-	// Personal Access Token
+	// Do not silently change the caller if two methods were explicitly selected.
+	identity := d.Get("use_oidc").(bool) || d.Get("use_msi").(bool) || d.Get("use_cli").(bool)
 	if token, ok := d.GetOk("personal_access_token"); ok {
+		if identity {
+			return nil, errors.New("personal_access_token conflicts with enabled use_oidc, use_msi or use_cli. Remove the deprecated personal_access_token argument")
+		}
 		return azuredevops.NewAuthProviderPAT(token.(string)), nil
 	}
 
@@ -423,12 +439,17 @@ func GetAuthProvider(ctx context.Context, d *schema.ResourceData) (azuredevops.A
 	if err != nil {
 		return nil, err
 	}
+	if !identity && !opts.UseClientSecret && !opts.UseClientCert {
+		if token := os.Getenv("AZDO_PERSONAL_ACCESS_TOKEN"); token != "" {
+			return azuredevops.NewAuthProviderPAT(token), nil
+		}
+	}
 	cred, err := aztfauth.NewCredential(opts)
 	if err != nil {
 		return nil, fmt.Errorf("cannot configure Azure credentials. Check the selected authentication method, client ID and tenant ID: %w", err)
 	}
 
-	if opts.UseAzureCLI && !opts.UseClientSecret && !opts.UseClientCert && !opts.UseMSI {
+	if opts.UseAzureCLI {
 		return &cliAuth{credential: cred, gate: make(chan struct{}, 1)}, nil
 	}
 	return azuredevops.NewAuthProviderAAD(cred, policy.TokenRequestOptions{Scopes: []string{devOpsScope}}), nil
@@ -460,10 +481,18 @@ func credentialOptions(d *schema.ResourceData) (aztfauth.Option, error) {
 	}
 
 	if !d.Get("use_oidc").(bool) {
+		if d.Get("use_msi").(bool) {
+			opts.UseMSI = true
+			return opts, nil
+		}
+		cli, configured := d.GetOkExists("use_cli") //nolint:staticcheck // Distinguish an explicit false from an omitted optional bool.
+		if configured && cli.(bool) {
+			opts.UseAzureCLI = true
+			return opts, nil
+		}
 		opts.UseClientSecret = opts.ClientSecret != "" || opts.ClientSecretFile != ""
 		opts.UseClientCert = opts.ClientCertBase64 != "" || opts.ClientCertPfxFile != ""
-		opts.UseMSI = d.Get("use_msi").(bool)
-		opts.UseAzureCLI = d.Get("use_cli").(bool)
+		opts.UseAzureCLI = !configured && !opts.UseClientSecret && !opts.UseClientCert
 		return opts, nil
 	}
 

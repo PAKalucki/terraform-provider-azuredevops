@@ -138,6 +138,6 @@ Azure DevOps teams can be imported using the complete resource id `<project_id>/
 terraform import azuredevops_team.example 00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000
 ```
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **vso.project_manage**:	Grants the ability to create, read, update, and delete projects and teams.

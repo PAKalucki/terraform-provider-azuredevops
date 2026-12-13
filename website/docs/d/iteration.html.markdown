@@ -81,6 +81,6 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 * `read` - (Defaults to 5 minute) Used when retrieving the Iteration.
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **Project & Team**: vso.work - Grants the ability to read work items, queries, boards, area and iterations paths, and other work item tracking related metadata. Also grants the ability to execute queries, search work items and to receive notifications about work item events via service hooks. 

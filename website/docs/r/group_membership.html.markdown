@@ -71,6 +71,6 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 * `update` - (Defaults to 10 minutes) Used when updating the Group membership.
 * `delete` - (Defaults to 10 minutes) Used when deleting the Group membership.
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - **Deployment Groups**: Read & Manage

@@ -82,6 +82,6 @@ Azure DevOps feature settings can be imported using the project id, e.g.
 terraform import azuredevops_project_pipeline_settings.example 00000000-0000-0000-0000-000000000000
 ```
 
-## PAT Permissions Required
+## Legacy PAT scopes (deprecated)
 
 - Full Access
