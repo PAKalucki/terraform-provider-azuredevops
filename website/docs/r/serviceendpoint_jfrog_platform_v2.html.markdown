@@ -55,6 +55,19 @@ resource "azuredevops_serviceendpoint_jfrog_platform_v2" "example" {
 }
 ```
 
+### OpenID Connect
+
+```hcl
+resource "azuredevops_serviceendpoint_jfrog_platform_v2" "oidc" {
+  project_id            = var.project_id
+  service_endpoint_name = "jfrog"
+  url                   = "https://example.invalid"
+  oidc_provider_name    = "devops"
+}
+```
+
+Choose exactly one of `oidc_provider_name`, `authentication_token` or `authentication_basic`. For OIDC, set the provider name configured in JFrog. The [extension manifest at 2.21.1](https://github.com/jfrog/jfrog-azure-devops-extension/blob/2.21.1/vss-extension.json) uses the `None` endpoint scheme with `oidcProviderName`. The [extension task](https://github.com/jfrog/jfrog-azure-devops-extension/blob/2.21.1/jfrog-tasks-utils/utils.js) exchanges the token at runtime. Follow the [JFrog integration instructions](https://github.com/jfrog/jfrog-azure-devops-extension/tree/2.21.1#using-openid-connect-oidc-authentication) to match the issuer and subject. Terraform does not mint a token or infer those claims. Verified against extension source and offline fixtures only.
+
 ## Argument Reference
 
 The following arguments are supported:
