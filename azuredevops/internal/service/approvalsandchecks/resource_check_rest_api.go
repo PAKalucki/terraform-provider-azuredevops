@@ -112,7 +112,23 @@ func ResourceCheckRestAPI() *schema.Resource {
 	return r
 }
 
+const invokeRestTaskID = "9c3e8943-130d-4c78-ac63-8af81df62dfb"
+
 func flattenRestAPI(d *schema.ResourceData, check *pipelineschecksextras.CheckConfiguration, projectID string) error {
+	if check == nil {
+		return fmt.Errorf("missing REST check")
+	}
+	settings, _ := check.Settings.(map[string]interface{})
+	var id string
+	switch definition := settings["definitionRef"].(type) {
+	case map[string]interface{}:
+		id, _ = definition["id"].(string)
+	case map[string]string:
+		id = definition["id"]
+	}
+	if !strings.EqualFold(id, invokeRestTaskID) {
+		return fmt.Errorf("expected an Invoke REST API task, refusing to import another check")
+	}
 	err := doBaseFlattening(d, check, projectID)
 	if err != nil {
 		return err
@@ -190,7 +206,7 @@ func flattenRestAPI(d *schema.ResourceData, check *pipelineschecksextras.CheckCo
 func expandRestAPI(d *schema.ResourceData) (*pipelineschecksextras.CheckConfiguration, string, error) {
 	settings := map[string]interface{}{
 		"definitionRef": map[string]string{
-			"id":      "9c3e8943-130d-4c78-ac63-8af81df62dfb",
+			"id":      invokeRestTaskID,
 			"name":    "InvokeRESTAPI",
 			"version": "1.220.0",
 		},
