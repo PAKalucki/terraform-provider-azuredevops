@@ -99,6 +99,10 @@ func ResourceGitRepositoryFile() *schema.Resource {
 				Description: "The branch name, defaults to \"refs/heads/master\"",
 				Default:     "refs/heads/master",
 			},
+			"delete_commit_message": {
+				Type: schema.TypeString, Optional: true, ValidateFunc: validation.StringIsNotWhiteSpace,
+				Description: "Commit message used only when deleting this file.",
+			},
 			"commit_message": {
 				Type:        schema.TypeString,
 				Optional:    true,
@@ -323,6 +327,9 @@ func resourceGitRepositoryFileRead(d *schema.ResourceData, m interface{}) error 
 }
 
 func resourceGitRepositoryFileUpdate(d *schema.ResourceData, m interface{}) error {
+	if d.HasChange("delete_commit_message") && !d.HasChanges("content", "content_encoding", "commit_message", "committer_name", "committer_email", "author_name", "author_email") {
+		return nil
+	}
 	if err := validateFileEncoding(d.Get("content_encoding").(string), d.Get("content").(string)); err != nil {
 		return err
 	}
@@ -373,7 +380,11 @@ func resourceGitRepositoryFileDelete(d *schema.ResourceData, m interface{}) erro
 	repoId := d.Get("repository_id").(string)
 	file := d.Get("file").(string)
 	branch := d.Get("branch").(string)
-	message := fmt.Sprintf("Delete %s", file)
+	message, configured := d.GetOk("delete_commit_message")
+	deleteMessage := fmt.Sprintf("Delete %s", file)
+	if configured {
+		deleteMessage = message.(string)
+	}
 
 	err := retry.RetryContext(clients.Ctx, d.Timeout(schema.TimeoutCreate), func() *retry.RetryError {
 		objectID, err := getLastCommitId(clients, repoId, branch)
@@ -402,7 +413,7 @@ func resourceGitRepositoryFileDelete(d *schema.ResourceData, m interface{}) erro
 							Name:  converter.String(d.Get("author_name").(string)),
 							Email: converter.String(d.Get("author_email").(string)),
 						},
-						Comment: &message,
+						Comment: &deleteMessage,
 						Changes: &[]interface{}{change},
 					},
 				},
@@ -515,6 +526,9 @@ func getLastCommitId(c *client.AggregatedClient, repoId, branch string) (string,
 	})
 	if err != nil {
 		return "", err
+	}
+	if commits == nil || len(*commits) == 0 || (*commits)[0].CommitId == nil || *(*commits)[0].CommitId == "" {
+		return "", fmt.Errorf("missing branch tip for %s", branch)
 	}
 	return *(*commits)[0].CommitId, nil
 }

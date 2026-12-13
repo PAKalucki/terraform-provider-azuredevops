@@ -109,7 +109,9 @@ Base64 increases state size by roughly one third and provides no secrecy. Keep c
 
 * `branch` - (Optional) Git branch (defaults to `refs/heads/master`). The branch must already exist, it will not be created if it does not already exist.
 
-* `commit_message` - (Optional) Commit message when adding or updating the managed file. Destroy always uses `Delete <file>`. Any pipeline skip directive in `commit_message` only applies to additions and updates.
+* `commit_message` - (Optional) Commit message when adding or updating the managed file.
+
+* `delete_commit_message` - (Optional) Commit message used on destroy. Defaults to `Delete <file>`, including after import. Changing this alone makes no commit. Include a pipeline skip directive here separately if needed.
 
 * `overwrite_on_create` - (Optional) Enable overwriting an existing file on the selected branch (defaults to `false`). Terraform rechecks the file on each retry if the branch changes concurrently.
 
