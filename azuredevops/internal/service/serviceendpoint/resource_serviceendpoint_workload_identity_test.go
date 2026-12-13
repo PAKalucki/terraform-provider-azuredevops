@@ -509,3 +509,22 @@ func fmtBool(value bool) string {
 	}
 	return "ready"
 }
+
+func TestServiceEndpointWorkloadIdentity_DeleteEmptyResponse(t *testing.T) {
+	for _, code := range []int{404, 403, 500} {
+		r := ResourceServiceEndpointWorkloadIdentity()
+		d := schema.TestResourceDataRaw(t, r.Schema, workloadIdentityTestConfig())
+		id := workloadIdentityTestEndpoint().Id.String()
+		d.SetId(id)
+		mock, clients := workloadIdentityTestClient(t)
+		mock.EXPECT().DeleteServiceEndpoint(t.Context(), gomock.Any()).Return(&azuredevops.WrappedError{StatusCode: &code})
+		diags := r.DeleteContext(t.Context(), d, clients)
+		if code == 404 {
+			require.Empty(t, diags)
+			require.Empty(t, d.Id())
+		} else {
+			require.True(t, diags.HasError())
+			require.Equal(t, id, d.Id())
+		}
+	}
+}

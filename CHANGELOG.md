@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Recognize empty and wrapped Azure DevOps 404 responses during refresh and cleanup.
 - Handle absent project references on generic endpoint lookup and reject ambiguous endpoint names.
 - Validate project-qualified numeric imports before lookup and clarify reviewer and approver group IDs.
 - Handle incomplete Graph group and storage key responses without panicking.

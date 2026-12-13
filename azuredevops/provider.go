@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
-
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/entrauth/aztfauth"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
@@ -37,6 +35,8 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/wiki"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/workitemtracking"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/workitemtrackingprocess"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -389,25 +389,19 @@ func providerConfigure() schema.ConfigureContextFunc {
 }
 
 func clientErrorHandle(err error) error {
-	var status *int
-	var value azuredevops.WrappedError
-	var pointer *azuredevops.WrappedError
 	var syntax *json.SyntaxError
 	var request *url.Error
 	switch {
-	case errors.As(err, &value):
-		status = value.StatusCode
-	case errors.As(err, &pointer) && pointer != nil:
-		status = pointer.StatusCode
 	case errors.As(err, &syntax):
 		return errors.New("Azure DevOps discovery expected JSON but received an invalid response. Check org_service_url and any proxy or sign-in redirects")
 	case errors.As(err, &request):
 		return fmt.Errorf("cannot reach Azure DevOps during discovery. Check org_service_url and network connectivity: %w", request.Err)
 	}
-	if status == nil {
+	sdkErr := utils.SDKError(err)
+	if sdkErr == nil || sdkErr.StatusCode == nil {
 		return err
 	}
-	switch *status {
+	switch *sdkErr.StatusCode {
 	case http.StatusUnauthorized:
 		return errors.New("Azure DevOps discovery returned HTTP 401. Check the credentials and the identity's access to the organization")
 	case http.StatusForbidden:
@@ -415,7 +409,7 @@ func clientErrorHandle(err error) error {
 	case http.StatusNotFound:
 		return errors.New("Azure DevOps discovery returned HTTP 404. Check the organization or collection URL in org_service_url")
 	default:
-		return fmt.Errorf("Azure DevOps discovery returned HTTP %d", *status)
+		return fmt.Errorf("Azure DevOps discovery returned HTTP %d", *sdkErr.StatusCode)
 	}
 }
 

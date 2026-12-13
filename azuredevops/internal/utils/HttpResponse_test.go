@@ -1,9 +1,12 @@
 package utils
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
+	"github.com/stretchr/testify/require"
 )
 
 func TestResponseContainsStatusMessage(t *testing.T) {
@@ -92,5 +95,20 @@ func GetError(statusCode int, message string) azuredevops.WrappedError {
 	return azuredevops.WrappedError{
 		StatusCode: &statusCode,
 		Message:    &message,
+	}
+}
+
+func TestResponseSDKErrorShapes(t *testing.T) {
+	kind := "MissingField"
+	absent := GetError(400, "VS402806: missing field")
+	absent.TypeKey = &kind
+	for _, err := range []error{absent, &absent, fmt.Errorf("read: %w", absent), fmt.Errorf("read: %w", &absent)} {
+		require.True(t, ResponseWasNotFound(err))
+		require.True(t, ResponseWasTypeKey(err, kind))
+		require.False(t, ResponseWasStatusCode(err, 404))
+	}
+	var empty *azuredevops.WrappedError
+	for _, err := range []error{nil, empty, errors.New("404 Not Found"), &azuredevops.WrappedError{}, GetError(403, "VS800075"), GetError(400, "unrelated"), errors.Join(GetError(404, ""), GetError(500, ""))} {
+		require.False(t, ResponseWasNotFound(err))
 	}
 }

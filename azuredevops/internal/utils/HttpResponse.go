@@ -1,70 +1,65 @@
 package utils
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 )
 
-// ResponseWasNotFound was used for check if error is due to resource not found
+// SDKError returns the first Azure DevOps error in a single error chain.
+// The SDK returns values for JSON errors and pointers for empty responses.
+// A joined error can describe unrelated failures, so never use one of its
+// causes alone to conclude that an object is gone.
+func SDKError(err error) *azuredevops.WrappedError {
+	for err != nil {
+		switch e := err.(type) {
+		case azuredevops.WrappedError:
+			return &e
+		case *azuredevops.WrappedError:
+			return e
+		}
+		err = errors.Unwrap(err)
+	}
+	return nil
+}
+
+// ResponseWasNotFound also recognizes the service's missing project and
+// missing work item field codes, which are returned with HTTP 400.
 func ResponseWasNotFound(err error) bool {
-	// If API returns 404, resource was not found
-	statusNotFound := ResponseWasStatusCode(err, http.StatusNotFound)
-	if statusNotFound {
-		return statusNotFound
+	e := SDKError(err)
+	if e == nil || e.StatusCode == nil {
+		return false
 	}
-
-	// Some APIs return 400 BadRequest with specific error codes when resources don't exist:
-	// - VS800075: DevOps Project doesn't exist (all child resources are considered "doesn't exist")
-	// - VS402806: Work item type does not contain field (field was removed or work item type deleted)
-	statusBadRequest := ResponseWasStatusCode(err, http.StatusBadRequest)
-	if statusBadRequest {
-		return ResponseContainsStatusMessage(err, "VS800075", "VS402806")
+	switch *e.StatusCode {
+	case http.StatusNotFound:
+		return true
+	case http.StatusBadRequest:
+		return ResponseContainsStatusMessage(e, "VS800075", "VS402806")
 	}
 	return false
 }
 
-// ResponseWasStatusCode was used for check if error status code was specific http status code
 func ResponseWasStatusCode(err error, statusCode int) bool {
-	if err == nil {
-		return false
-	}
-	if wrapperErr, ok := err.(azuredevops.WrappedError); ok {
-		if wrapperErr.StatusCode != nil && *wrapperErr.StatusCode == statusCode {
-			return true
-		}
-	}
-	return false
+	e := SDKError(err)
+	return e != nil && e.StatusCode != nil && *e.StatusCode == statusCode
 }
 
-// ResponseContainsStatusMessage is used for check if error message contains any of the specified messages
 func ResponseContainsStatusMessage(err error, statusMessages ...string) bool {
-	if err == nil {
+	e := SDKError(err)
+	if e == nil || e.Message == nil {
 		return false
 	}
-	if wrapperErr, ok := err.(azuredevops.WrappedError); ok {
-		if wrapperErr.Message == nil {
-			return false
-		}
-		for _, statusMessage := range statusMessages {
-			if strings.Contains(*wrapperErr.Message, statusMessage) {
-				return true
-			}
+	for _, message := range statusMessages {
+		if strings.Contains(*e.Message, message) {
+			return true
 		}
 	}
 	return false
 }
 
-// ResponseWasTypeKey is used to check if error has a specific TypeKey
 func ResponseWasTypeKey(err error, typeKey string) bool {
-	if err == nil {
-		return false
-	}
-	if wrapperErr, ok := err.(azuredevops.WrappedError); ok {
-		if wrapperErr.TypeKey != nil && *wrapperErr.TypeKey == typeKey {
-			return true
-		}
-	}
-	return false
+	e := SDKError(err)
+	return e != nil && e.TypeKey != nil && *e.TypeKey == typeKey
 }
