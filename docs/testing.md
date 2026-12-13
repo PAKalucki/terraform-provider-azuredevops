@@ -99,10 +99,13 @@ project administration. Both subtests must pass before the lifecycle begins.
 The first run detaches one disposable variable group from state to exercise
 recovery. The normal run checks an empty plan, changes the ephemeral input
 without changing its revision, then rotates five write-only inputs in place.
-It checks remote masking, the disabled pipeline and zero builds, imports a share
+It checks remote masking and the disabled pipeline. A separate paused definition
+previews the fixture YAML with the managed identity. Independent API checks
+require zero builds for both definitions. The test then imports a share
 in isolated state, removes it to induce drift, restores and renames it, then
 proves an independent share survives removal. Both runs scan Terraform output,
-state, backups and decompressed plans for random test secrets.
+state, backups and decompressed plans for random test secrets. The owner
+fixture also scans for the task name from the preview YAML.
 
 After each apply, the runner immediately creates a fresh plan with refresh
 enabled and the same inputs. A managed resource change, unexpected refresh drift,
@@ -120,8 +123,8 @@ Runs remove shares before the owning endpoint and verify remote inventory.
 Only a group with the exact run name and expected creator qualifies for fallback
 removal. After runner loss, inspect the owner project for the exact
 `tf-e2e-RUN_ID-ATTEMPT-` prefix and match IDs with the run log. Check target
-references first, remove just the run's shares, then its endpoints, disabled
-definition and groups. Verify the three projects and fixture repository remain.
+references first, remove just the run's shares, then its endpoints, paused and disabled
+definitions and groups. Verify the three projects and fixture repository remain.
 Never upload plans, state or debug logs.
 
 The native workload identity service endpoint examples are plan-only in CI.

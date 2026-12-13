@@ -101,3 +101,33 @@ resource "azuredevops_git_repository_file" "binary" {
   content_encoding = "base64"
   content          = "AP+A/w=="
 }
+
+variable "team_id" { type = string }
+
+resource "azuredevops_repository_policy_searchable_branches" "release" {
+  project_id          = var.project_id
+  repository_ids      = [var.repository_id]
+  searchable_branches = ["release/stable", "Release/Next"]
+}
+
+resource "azuredevops_work_team_settings" "delivery" {
+  project_id           = var.project_id
+  team_id              = var.team_id
+  default_iteration_id = data.azuredevops_iteration.sprint.id
+  bugs_behavior        = "asTasks"
+  working_days         = ["monday", "tuesday", "wednesday", "thursday", "friday"]
+  backlog_visibilities = {
+    "Microsoft.EpicCategory" = true
+  }
+}
+
+resource "azuredevops_workitem_relation" "delivery" {
+  project_id    = var.project_id
+  source_id     = 101
+  relation_type = "successor"
+  target_id     = 102
+}
+
+data "azuredevops_users" "member" {
+  principal_name = "member@example.invalid"
+}

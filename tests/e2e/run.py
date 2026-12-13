@@ -23,7 +23,7 @@ ROTATE = {
     "azuredevops_variable_group_variable.test",
     "azuredevops_build_definition.test",
 }
-CREATE = ROTATE | {"azuredevops_variable_group.individual"}
+CREATE = ROTATE | {"azuredevops_variable_group.individual", "azuredevops_build_definition.preview"}
 
 
 def require(condition, message):
@@ -129,12 +129,12 @@ class Terraform:
             # Never stream plans, provider diagnostics or API responses to public logs.
             diagnostic = p.stderr.decode(errors="replace")
             errors = re.findall(r"\b(?:[A-Z]{2,6}\d{4,}|HTTP \d{3})\b", diagnostic)
-            addresses = re.findall(r"with (azuredevops_[a-z0-9_]+\.\w+)", diagnostic)
+            addresses = re.findall(r"with ((?:data\.)?azuredevops_[a-z0-9_]+\.\w+)", diagnostic)
             for label in ("inconsistent result", "inconsistent final plan", "non-null value",
                           "invalid plan", "permission", "access denied", "not authorized", "forbidden",
                           "creating variable group", "flattening variable group", "waiting for variable group",
                           "definitionResourceReference", "looking up variable group", "fail to get variable group",
-                          "plugin did not respond", "provider produced", "not found", "timeout", "403", "401"):
+                          "pipeline preview", "plugin did not respond", "provider produced", "not found", "timeout", "403", "401"):
                 if label.lower() in diagnostic.lower():
                     errors.append(label)
             raise RuntimeError(f"{self.path.name} terraform {args[0]} failed {addresses} {errors}")
@@ -172,7 +172,7 @@ class Terraform:
             self.plan("delete", managed, destroy=True)
             self.apply(destroy=True)
             require(not self.resources(), "Nonempty state after destroy")
-        require(not self.leaked, "A secret appeared in Terraform output, state or saved plan")
+        require(not self.leaked, "A secret or expanded YAML appeared in Terraform output, state or saved plan")
 
 
 def validate(tmp):
@@ -241,6 +241,14 @@ class DevOps:
                 require(obj["queueStatus"] == "disabled", "Build must be disabled")
                 require(not self.get(f"{self.base}build/builds?definitions={ident}")["value"], "Unexpected build")
         print("PASS remote secret flags and disabled pipeline with zero builds")
+
+    def verify_preview(self, resources):
+        preview = int(resources["azuredevops_build_definition.preview"]["id"])
+        definition = self.get(f"{self.base}build/definitions/{preview}")
+        require(definition["queueStatus"] == "paused", "Preview definition must stay paused")
+        require(not self.get(f"{self.base}build/builds?definitions={preview}")["value"],
+                "Preview unexpectedly queued a build")
+        print("PASS YAML preview on paused pipeline with zero builds")
 
     def shares(self, endpoint, expected):
         refs = self.get(self.base + f"serviceendpoint/endpoints/{UUID(endpoint)}")["serviceEndpointProjectReferences"]
@@ -323,7 +331,8 @@ def lifecycle(tmp, env):
 
     canaries = [secrets.token_hex(32) for _ in range(2)]
     env.update(TF_VAR_projects=projects, TF_VAR_prefix=prefix)
-    owner = Terraform(tmp / "owner", HERE, env, canaries)
+    # The task name in setup/main.tf would appear if preview persisted the expanded YAML.
+    owner = Terraform(tmp / "owner", HERE, env, [*canaries, "ManualValidation"])
     owner.env.update(TF_VAR_repository=api.repo, TF_VAR_secret=canaries[0], TF_VAR_revision="1")
     try:
         owner.plan("create", CREATE)
@@ -332,6 +341,7 @@ def lifecycle(tmp, env):
         require(set(resources) == CREATE, "Incomplete owner state")
         print("Created run IDs", {k: v["id"] for k, v in resources.items()})
         api.verify_secrets(resources)
+        api.verify_preview(resources)
         if os.getenv("E2E_CLEANUP_CHECK") == "true":
             # Deliberately leave a known group for the orphan recovery check.
             owner.cli("state", "rm", "azuredevops_variable_group.test")
@@ -341,7 +351,9 @@ def lifecycle(tmp, env):
         owner.env["TF_VAR_revision"] = "2"
         owner.plan("update", ROTATE)
         owner.apply()
-        api.verify_secrets(owner.resources())
+        rotated = owner.resources()
+        api.verify_secrets(rotated)
+        api.verify_preview(rotated)
         endpoint = resources["azuredevops_serviceendpoint_generic.test"]["id"]
         env.update(TF_VAR_endpoint=endpoint, TF_VAR_suffix="initial", TF_VAR_target="target")
         target = Terraform(tmp / "target", HERE / "share", env, canaries)

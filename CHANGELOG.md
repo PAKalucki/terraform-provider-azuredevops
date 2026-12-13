@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Select additional branches for Code Search with `azuredevops_repository_policy_searchable_branches`.
+- Manage team iteration defaults, working days, bug behavior and backlog visibility with `azuredevops_work_team_settings`.
+- Manage related and dependency links between work items with `azuredevops_workitem_relation`.
+- Validate YAML template expansion for an existing pipeline at a branch or tag with `azuredevops_pipeline_preview`.
+- Speed up exact `principal_name` queries on `azuredevops_users` for Microsoft Entra members. Fall back to the paginated list on ambiguous or incomplete results.
 - Manage Azure Boards iterations, sprint dates and moves with `azuredevops_iteration`.
 - Manage pipeline retention with `azuredevops_project_pipeline_retention_settings` and control classic build and release pipeline creation independently on `azuredevops_project_pipeline_settings`.
 - Lock an existing branch with `azuredevops_git_repository_branch_lock` and manage binary repository files with `content_encoding = "base64"`.

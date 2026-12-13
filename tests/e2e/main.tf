@@ -99,3 +99,31 @@ data "azuredevops_serviceendpoint_generic_v2" "metadata" {
     }
   }
 }
+
+# The preview API rejects disabled definitions. Keep the write-only test
+# disabled and use a separate paused definition with no secrets or triggers.
+resource "azuredevops_build_definition" "preview" {
+  project_id = var.projects.owner
+  name       = "${var.prefix}-preview"
+  repository {
+    repo_type   = "TfsGit"
+    repo_id     = var.repository
+    branch_name = "refs/heads/main"
+    yml_path    = "azure-pipelines.yml"
+  }
+  queue_status = "paused"
+  features { skip_first_run = true }
+}
+
+data "azuredevops_pipeline_preview" "test" {
+  project_id  = var.projects.owner
+  pipeline_id = azuredevops_build_definition.preview.id
+  ref_name    = "refs/heads/main"
+
+  lifecycle {
+    postcondition {
+      condition     = self.valid
+      error_message = "Expected a successful pipeline preview."
+    }
+  }
+}
