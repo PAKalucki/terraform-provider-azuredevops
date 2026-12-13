@@ -53,3 +53,51 @@ resource "azuredevops_servicehook_webhook_tfs" "audit" {
   business_justification = "Record push events for the release audit."
   git_push { branch = "main" }
 }
+
+variable "repository_id" { type = string }
+
+resource "azuredevops_iteration" "release" {
+  project_id = var.project_id
+  name       = "Release 1"
+}
+
+resource "azuredevops_iteration" "sprint" {
+  project_id          = var.project_id
+  parent_iteration_id = azuredevops_iteration.release.node_id
+  name                = "Sprint 1"
+  start_date          = "2027-01-04"
+  finish_date         = "2027-01-15"
+}
+
+data "azuredevops_iteration" "sprint" {
+  project_id     = var.project_id
+  path           = azuredevops_iteration.sprint.path
+  fetch_children = false
+}
+
+resource "azuredevops_git_repository_branch_lock" "release" {
+  repository_id = var.repository_id
+  branch        = "release/stable"
+}
+
+resource "azuredevops_project_pipeline_retention_settings" "example" {
+  project_id                       = var.project_id
+  purge_runs                       = 90
+  purge_artifacts                  = 30
+  purge_pull_request_runs          = 10
+  retain_runs_per_protected_branch = 3
+}
+
+resource "azuredevops_project_pipeline_settings" "classic" {
+  project_id                                = var.project_id
+  disable_classic_build_pipeline_creation   = true
+  disable_classic_release_pipeline_creation = false
+}
+
+resource "azuredevops_git_repository_file" "binary" {
+  repository_id    = var.repository_id
+  branch           = "refs/heads/main"
+  file             = "assets/data.bin"
+  content_encoding = "base64"
+  content          = "AP+A/w=="
+}

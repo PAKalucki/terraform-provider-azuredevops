@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Manage Azure Boards iterations, sprint dates and moves with `azuredevops_iteration`.
+- Manage pipeline retention with `azuredevops_project_pipeline_retention_settings` and control classic build and release pipeline creation independently on `azuredevops_project_pipeline_settings`.
+- Lock an existing branch with `azuredevops_git_repository_branch_lock` and manage binary repository files with `content_encoding = "base64"`.
 - Restrict `azuredevops_serviceendpoint_generic_v2` data source maps to public identifiers and recognized metadata. [Review map references before upgrading](website/docs/d/serviceendpoint_generic_v2.html.markdown#upgrading-from-200). Add `expected_type` and remove URL credentials, queries and fragments.
 - Support `ManagedServiceIdentity` on Azure Container Registry service connections.
 - Add `disable_on_destroy` for Git repositories and `approval_kind` for pre-check and post-check approvals.
