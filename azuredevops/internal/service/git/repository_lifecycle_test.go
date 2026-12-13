@@ -331,3 +331,49 @@ func TestRepositoryRetentionImportDisabled(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, diff.Empty(), "%v", diff)
 }
+
+func TestRepositoryFirstPushRaces(t *testing.T) {
+	for _, scenario := range []string{"TFVC", "delayed", "concurrent", "partial", "populated"} {
+		t.Run(scenario, func(t *testing.T) {
+			api := azdosdkmocks.NewMockGitClient(gomock.NewController(t))
+			c := &client.AggregatedClient{Ctx: t.Context(), GitReposClient: api}
+			project := &core.TeamProjectReference{Id: converter.ToPtr(uuid.New()), Name: converter.String("renamed-project")}
+			repo := &git.GitRepository{Id: converter.ToPtr(uuid.New()), Name: converter.String("original-repo"), Project: project, IsDisabled: converter.Bool(false)}
+			args := git.GetRepositoryArgs{RepositoryId: converter.String(repo.Id.String()), Project: converter.String(project.Id.String())}
+			d := schema.TestResourceDataRaw(t, ResourceGitRepository().Schema, map[string]interface{}{"name": *repo.Name, "project_id": project.Id.String(), "initialization": []interface{}{map[string]interface{}{"init_type": "Clean"}}})
+			d.SetId(repo.Id.String())
+			if scenario == "TFVC" || scenario == "delayed" {
+				api.EXPECT().GetRepository(t.Context(), args).Return(nil, azuredevops.WrappedError{StatusCode: converter.Int(404)})
+				api.EXPECT().GetRepositories(t.Context(), gomock.Any()).Return(&[]git.GitRepository{}, nil)
+				require.NoError(t, resourceGitRepositoryRead(d, c))
+				require.Empty(t, d.Id())
+				if scenario == "TFVC" {
+					return
+				}
+				d.SetId(repo.Id.String())
+				api.EXPECT().GetRepository(t.Context(), args).Return(repo, nil)
+				require.NoError(t, resourceGitRepositoryRead(d, c))
+				require.Equal(t, repo.Id.String(), d.Id())
+				return
+			}
+			if scenario == "concurrent" || scenario == "partial" {
+				api.EXPECT().GetRepository(t.Context(), args).Return(repo, nil)
+				api.EXPECT().CreatePush(t.Context(), gomock.Any()).DoAndReturn(func(_ context.Context, a git.CreatePushArgs) (*git.GitPush, error) {
+					require.Equal(t, "0000000000000000000000000000000000000000", *(*a.Push.RefUpdates)[0].OldObjectId)
+					require.Equal(t, "renamed-project", *a.Project)
+					require.Equal(t, "original-repo", *a.RepositoryId)
+					return nil, fmt.Errorf("conflicting push or lost response")
+				})
+				require.Error(t, resourceGitRepositoryUpdate(d, c))
+			}
+			if scenario == "partial" {
+				repo.Size = converter.ToPtr(uint64(42))
+			} else {
+				repo.DefaultBranch = converter.String("refs/heads/master")
+			}
+			api.EXPECT().GetRepository(t.Context(), args).Return(repo, nil).Times(2)
+			api.EXPECT().UpdateRepository(t.Context(), gomock.Any()).Return(repo, nil)
+			require.NoError(t, resourceGitRepositoryUpdate(d, c))
+		})
+	}
+}

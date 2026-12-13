@@ -253,6 +253,33 @@ resource "azuredevops_git_repository" "example" {
 }
 ```
 
+### Initialize the existing project repository
+
+Wait for the Git project to expose its default repository. Verify the repository GUID and actual name, especially after renaming a project. TFVC projects have no default Git repository to initialize. Import the repository before the first apply.
+
+```hcl
+resource "azuredevops_git_repository" "default" {
+  project_id = var.project_id
+  name       = var.repository_name
+
+  initialization {
+    init_type = "Uninitialized"
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+```
+
+```shell
+terraform import azuredevops_git_repository.default PROJECT_GUID/REPOSITORY_GUID
+```
+
+Review an in-place plan, apply it and confirm the next plan is empty. On an empty repository change `init_type` to `Clean`, optionally set `default_branch` to a full ref such as `refs/heads/main`, and review the plan again. Without an explicit branch the initializer uses `refs/heads/master`. It adds a README and requires that the first ref is absent. If the push conflicts, refresh and inspect existing history before retrying. Avoid running multiple initializers.
+
+Import transfers **repository ownership** to Terraform. Keep the lifecycle guard in configuration. To relinquish ownership without deleting the repository use a Terraform `removed` block with `destroy = false`. Removing the resource block also removes its lifecycle guard.
+
 ## Argument Reference
 
 The following arguments are supported:
