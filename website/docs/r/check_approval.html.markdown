@@ -7,7 +7,7 @@ description: |-
 
 # azuredevops_check_approval
 
-Manages a Approval Check.
+Manages an approval check.
 
 ## Example Usage
 
@@ -70,6 +70,7 @@ resource "azuredevops_check_approval" "example" {
   target_resource_id   = azuredevops_environment.example.id
   target_resource_type = "environment"
 
+  approval_kind         = "post_check"
   requester_can_approve = true
   approvers = [
     azuredevops_group.example.group_id,
@@ -80,6 +81,8 @@ resource "azuredevops_check_approval" "example" {
 ## Arguments Reference
 
 The following arguments are supported:
+
+* `approval_kind` - (Optional) Choose `approval` (the default), `pre_check` or `post_check`. Pre-check approvals run before dynamic checks and post-check approvals run after them. Use separate resources for approvals in both phases. Changing the phase updates the existing check in place. Import reads the phase, including older standard approvals without a definition ID. Match it in configuration to avoid changing it on the next apply.
 
 * `project_id` - (Required) The project ID. Changing this forces a new Approval Check to be created.
 
