@@ -59,6 +59,10 @@ func importBranchLock(_ context.Context, d *schema.ResourceData, _ interface{}) 
 
 // The filter is a prefix. Never act on a sibling or a differently cased ref.
 func lockRef(ctx context.Context, d *schema.ResourceData, api git.Client) (*git.GitRef, error) {
+	return branchRef(ctx, d, api, d.Get("locked_by").(string))
+}
+
+func branchRef(ctx context.Context, d *schema.ResourceData, api git.Client, owner string) (*git.GitRef, error) {
 	repo := d.Get("repository_id").(string)
 	filter := "heads/" + shortBranchName(d.Get("branch").(string))
 	args := git.GetRefsArgs{RepositoryId: &repo, Filter: &filter}
@@ -87,7 +91,7 @@ func lockRef(ctx context.Context, d *schema.ResourceData, api git.Client) (*git.
 				if ref.IsLockedBy == nil || ref.IsLockedBy.Id == nil || *ref.IsLockedBy.Id == "" {
 					return nil, fmt.Errorf("unknown lock owner for %s", filter)
 				}
-				if owner := d.Get("locked_by").(string); owner != "" && !strings.EqualFold(owner, *ref.IsLockedBy.Id) {
+				if owner != "" && !strings.EqualFold(owner, *ref.IsLockedBy.Id) {
 					return nil, fmt.Errorf("lock owner changed for %s, refusing to manage another identity's lock", filter)
 				}
 			} else if ref.IsLockedBy != nil {
