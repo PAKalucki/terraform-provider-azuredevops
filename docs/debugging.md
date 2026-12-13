@@ -36,3 +36,12 @@ TF_LOG_PROVIDER=DEBUG terraform plan
 Logs can contain credentials and request or response data, including values
 excluded from Terraform state. Redact logs before sharing them and follow
 [SECURITY.md](../SECURITY.md) for vulnerability reports.
+
+## Notification request tracing
+
+Set `TF_LOG_PROVIDER=TRACE` temporarily for a local reproduction. The subscription
+adapter records failed operations with a method, duration and available status.
+A correlation ID is included only when present and parseable as a GUID. The SDK
+usually discards the response on failure. The [coverage notes](provider-feasibility-2026-12-13.md#82-request-diagnostics)
+explain the limits. Treat the full trace as sensitive, disable tracing after
+reproduction and avoid posting raw logs.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/buildextras"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/dashboardextras"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/notificationextras"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/organization"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/pipelineschecksextras"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/securityroles"
@@ -78,6 +79,7 @@ type AggregatedClient struct {
 	WikiClient                    wiki.Client
 	WorkItemTrackingClient        workitemtracking.Client
 	WorkItemTrackingProcessClient workitemtrackingprocess.Client
+	SubscriptionClient            notificationextras.Client
 	NotificationClient            notification.Client
 	ServiceHooksClient            servicehooks.Client
 	Ctx                           context.Context
@@ -273,6 +275,7 @@ func GetAzdoClient(ctx context.Context, authProvider azuredevops.AuthProvider, o
 		WikiClient:                    wikiClient,
 		WorkItemTrackingClient:        workitemtrackingClient,
 		WorkItemTrackingProcessClient: workitemtrackingprocessClient,
+		SubscriptionClient:            notificationextras.NewClient(connection),
 		NotificationClient:            notification.NewClient(ctx, connection),
 		ServiceHooksClient:            serviceHooksClient,
 		SecurityRolesClient:           securityRolesClient,
