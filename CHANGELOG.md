@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Restrict `azuredevops_serviceendpoint_generic_v2` data source maps to public identifiers and recognized metadata. [Review map references before upgrading](website/docs/d/serviceendpoint_generic_v2.html.markdown#upgrading-from-200). Add `expected_type` and remove URL credentials, queries and fragments.
+- Support `ManagedServiceIdentity` on Azure Container Registry service connections.
+- Add `disable_on_destroy` for Git repositories and `approval_kind` for pre-check and post-check approvals.
+- Support `business_justification` on webhook subscriptions.
+- Document [in-place issuer conversion](website/docs/guides/convert_azurerm_issuer.html.md) for AzureRM workload identity service connections and test refresh of dependent resources.
 - Support Azure DevOps Services only. Azure DevOps Server and TFS are outside the fork's test and support scope.
 - Deprecate provider `personal_access_token` and `AZDO_PERSONAL_ACCESS_TOKEN`. Existing PAT-only configurations still work with warnings. See [migration steps](website/docs/guides/authenticating_using_the_personal_access_token.html.md) before upgrading.
 - Prefer explicitly selected OIDC, managed identity or Azure CLI over environment PATs. Combining a PAT argument with an enabled identity selector now fails. Service principal credentials take precedence over an environment PAT, and failed credentials no longer fall back to an implicit Azure CLI session.

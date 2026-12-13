@@ -31,7 +31,8 @@ Coverage includes production packages under `azuredevops/`, excluding test
 helpers, acceptance tests and website generation. GitHub Actions posts a summary
 and retains only the merged profile for seven days. Inspect the profile locally
 with `go tool cover -html=bin/provider.cover`. The [historical baseline](acceptance-2026-12-12.md)
-predates the tagged test repairs.
+predates the tagged test repairs. See the [December 13 acceptance results](acceptance-2026-12-13.md)
+for approval phases, repository retention and service connections.
 
 With Terraform 1.11+ and Python 3.10+, the offline runner validates both the
 [standalone example](../examples/fork-acceptance) and the [CI fixtures](../tests/e2e).

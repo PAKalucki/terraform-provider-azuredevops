@@ -185,7 +185,7 @@ def validate(tmp):
            if not k.startswith(("TF_", "TFC_", "ARM_", "AZDO_", "AZURE_", "ACTIONS_ID_TOKEN_"))
            and k not in {"SYSTEM_ACCESSTOKEN", "SYSTEM_OIDCREQUESTURI"}}
     env.update(TF_CLI_CONFIG_FILE=str(config), TF_IN_AUTOMATION="1", CHECKPOINT_DISABLE="1")
-    for fixture in (HERE, HERE / "share", HERE / "draft", HERE / "setup", ROOT / "examples/fork-acceptance"):
+    for fixture in (HERE, HERE / "share", HERE / "draft", HERE / "features", HERE / "setup", ROOT / "examples/fork-acceptance"):
         cli = Terraform(tmp / ("validate-" + fixture.name), fixture, env, [])
         cli.cli("validate", "-no-color")
     check_schema(json.loads(cli.cli("providers", "schema", "-json"))["provider_schemas"][SOURCE])
