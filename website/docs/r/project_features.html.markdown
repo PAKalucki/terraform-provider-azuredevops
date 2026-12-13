@@ -74,8 +74,6 @@ Import using the project ID. The initial import reads all supported features ava
 terraform import azuredevops_project_features.example-features 00000000-0000-0000-0000-000000000000
 ```
 
-## PAT Permissions Required
+## Permissions
 
-- **Project & Team**: Read, Write, & Manage
-
-The identity behind the token also needs permission to change project services. If you receive an authorization error, check the identity's Project Administrators membership as well as the token scope.
+Microsoft lists [Project Administrators membership](https://learn.microsoft.com/en-us/azure/devops/organizations/settings/set-services?view=azure-devops) for turning project services on or off. Token scope and the permissions of the identity are separate checks. Project & Team management access alone can still result in an authorization error. The minimum PAT scope combination for feature changes remains [under investigation](https://github.com/PAKalucki/terraform-provider-azuredevops/issues/42).

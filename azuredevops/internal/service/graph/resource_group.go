@@ -224,21 +224,11 @@ func readGroupDetails(d *schema.ResourceData, clients *client.AggregatedClient, 
 
 	flattenGroup(d, group, members)
 
-	storageKey, err := clients.GraphClient.GetStorageKey(clients.Ctx, graph.GetStorageKeyArgs{
-		SubjectDescriptor: group.Descriptor,
-	})
+	key, err := readStorageKey(clients.Ctx, clients, *group.Descriptor)
 	if err != nil {
 		return err
 	}
-
-	if storageKey == nil {
-		return fmt.Errorf("reading group %s: missing storage key response", d.Id())
-	}
-	if storageKey.Value != nil {
-		d.Set("group_id", storageKey.Value.String())
-	}
-
-	return nil
+	return d.Set("group_id", key)
 }
 
 func resourceGroupUpdate(d *schema.ResourceData, m interface{}) error {

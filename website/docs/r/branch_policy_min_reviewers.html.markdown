@@ -130,7 +130,7 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 Azure DevOps Branch Policies can be imported using the project ID and policy configuration ID:
 
 ```sh
-terraform import azuredevops_branch_policy_min_reviewers.example 00000000-0000-0000-0000-000000000000/0
+terraform import azuredevops_branch_policy_min_reviewers.example 00000000-0000-0000-0000-000000000000/10
 ```
 
 ### Recover a policy recreated outside Terraform

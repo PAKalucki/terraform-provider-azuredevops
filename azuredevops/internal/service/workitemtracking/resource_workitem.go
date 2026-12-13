@@ -48,7 +48,7 @@ func ResourceWorkItem() *schema.Resource {
 		Read:     resourceWorkItemRead,
 		Update:   resourceWorkItemUpdate,
 		Delete:   resourceWorkItemDelete,
-		Importer: tfhelper.ImportProjectQualifiedResource(),
+		Importer: tfhelper.ImportProjectQualifiedResourceInteger(),
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(10 * time.Minute),
 			Read:   schema.DefaultTimeout(5 * time.Minute),

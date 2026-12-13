@@ -92,5 +92,5 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 Azure DevOps repository policies can be imported using the projectID/policyID or projectName/policyID:
 
 ```sh
-terraform import azuredevops_repository_policy_check_credentials.example 00000000-0000-0000-0000-000000000000/0
+terraform import azuredevops_repository_policy_check_credentials.example 00000000-0000-0000-0000-000000000000/10
 ```

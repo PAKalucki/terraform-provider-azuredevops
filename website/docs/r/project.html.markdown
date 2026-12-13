@@ -95,3 +95,5 @@ terraform import azuredevops_project.example 00000000-0000-0000-0000-00000000000
 
 - **Project & Team**: Read, Write, & Manage
 - **Work Items**: Read
+
+If you set `features`, also check [project service permissions](https://learn.microsoft.com/en-us/azure/devops/organizations/settings/set-services?view=azure-devops). Project creation and feature changes call separate APIs. The minimum PAT scopes for feature changes remain [under investigation](https://github.com/PAKalucki/terraform-provider-azuredevops/issues/42).

@@ -10,6 +10,7 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azdosdkmocks"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/graph"
@@ -87,13 +88,14 @@ func TestGroupUpdateWaitsForMetadata(t *testing.T) {
 	old := &graph.GraphGroup{Descriptor: &descriptor, DisplayName: converter.String("old name"), Description: converter.String("old description")}
 	updated := &graph.GraphGroup{Descriptor: &descriptor, DisplayName: converter.String("new name"), Description: converter.String("new description")}
 	args := graph.GetGroupArgs{GroupDescriptor: &descriptor}
+	key := uuid.New()
 	gomock.InOrder(
 		api.EXPECT().UpdateGroup(clients.Ctx, gomock.Any()).Return(updated, nil),
 		api.EXPECT().GetGroup(clients.Ctx, args).Return(updated, nil),
 		api.EXPECT().GetGroup(clients.Ctx, args).Return(old, nil),
 		api.EXPECT().GetGroup(clients.Ctx, args).Return(updated, nil).Times(2),
 		api.EXPECT().ListMemberships(clients.Ctx, gomock.Any()).Return(&[]graph.GraphMembership{}, nil),
-		api.EXPECT().GetStorageKey(clients.Ctx, gomock.Any()).Return(&graph.GraphStorageKeyResult{}, nil),
+		api.EXPECT().GetStorageKey(clients.Ctx, gomock.Any()).Return(&graph.GraphStorageKeyResult{Value: &key}, nil),
 	)
 	require.NoError(t, resourceGroupUpdate(d, clients))
 	require.Equal(t, "new name", d.Get("display_name"))
@@ -106,15 +108,18 @@ func TestGroupLinkWaitsForGraphVisibility(t *testing.T) {
 	d := schema.TestResourceDataRaw(t, ResourceGroup().Schema, map[string]interface{}{"origin_id": originID})
 	group := &graph.GraphGroup{Descriptor: converter.String("aadgp.shared"), Origin: converter.String("aad"), OriginId: &originID}
 	args := graph.GetGroupArgs{GroupDescriptor: group.Descriptor}
+	key := uuid.New()
 	gomock.InOrder(
 		api.EXPECT().CreateGroupOriginId(clients.Ctx, gomock.Any()).Return(group, nil),
 		api.EXPECT().GetGroup(clients.Ctx, args).Return(nil, azuredevops.WrappedError{StatusCode: converter.Int(404)}),
 		api.EXPECT().GetGroup(clients.Ctx, args).Return(group, nil),
 		api.EXPECT().ListMemberships(clients.Ctx, gomock.Any()).Return(&[]graph.GraphMembership{}, nil),
-		api.EXPECT().GetStorageKey(clients.Ctx, gomock.Any()).Return(&graph.GraphStorageKeyResult{}, nil),
+		api.EXPECT().GetStorageKey(clients.Ctx, gomock.Any()).Return(&graph.GraphStorageKeyResult{Value: &key}, nil),
 	)
 	require.NoError(t, resourceGroupCreate(d, clients))
 	require.Equal(t, *group.Descriptor, d.Id())
+	require.Equal(t, key.String(), d.Get("group_id"))
+	require.Equal(t, originID, d.Get("origin_id"))
 	require.NoError(t, resourceGroupDelete(d, clients))
 }
 

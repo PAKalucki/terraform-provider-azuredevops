@@ -75,7 +75,7 @@ In addition to all arguments above, the following attributes are exported:
 * `domain` - This represents the name of the container of origin for a graph member.
 * `principal_name` - This is the PrincipalName of this graph member from the source provider.
 * `descriptor` - The identity (subject) descriptor of the Group.
-* `group_id` - The ID of the Group.
+* `group_id` - The Azure DevOps [Graph storage key](https://learn.microsoft.com/en-us/rest/api/azure/devops/graph/storage-keys/get?view=azure-devops-rest-7.1). Use this UUID for reviewer policies and approval checks.
 
 ## Relevant Links
 

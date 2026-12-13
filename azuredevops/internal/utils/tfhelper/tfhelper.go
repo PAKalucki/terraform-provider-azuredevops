@@ -125,7 +125,7 @@ func ExpandStringSet(d *schema.Set) []string {
 func ImportProjectQualifiedResource() *schema.ResourceImporter {
 	return &schema.ResourceImporter{
 		State: func(d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
-			projectNameOrID, resourceID, err := ParseImportedName(d.Id(), "projectid/resourceName")
+			projectNameOrID, resourceID, err := ParseImportedName(d.Id(), "<project name or ID>/<resource ID>")
 			if err != nil {
 				return nil, fmt.Errorf("error parsing the resource ID from the Terraform resource data: %v", err)
 			}
@@ -147,14 +147,14 @@ func ImportProjectQualifiedResource() *schema.ResourceImporter {
 func ImportProjectQualifiedResourceInteger() *schema.ResourceImporter {
 	return &schema.ResourceImporter{
 		State: func(d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
-			projectNameOrID, resourceID, err := ParseImportedName(d.Id(), "projectid/resourceName")
+			const format = "<project name or ID>/<positive numeric resource ID>"
+			projectNameOrID, resourceID, err := ParseImportedName(d.Id(), format)
 			if err != nil {
-				return nil, fmt.Errorf("error parsing the resource ID from the Terraform resource data: %v", err)
+				return nil, fmt.Errorf("invalid import ID: %w", err)
 			}
-
-			_, err = strconv.Atoi(resourceID)
-			if err != nil {
-				return nil, fmt.Errorf("resource ID was expected to be integer, but was not: %+v", err)
+			id, err := strconv.Atoi(resourceID)
+			if err != nil || id <= 0 {
+				return nil, fmt.Errorf("invalid import ID %q, expected %s", d.Id(), format)
 			}
 
 			if projectNameOrID, err = GetRealProjectId(projectNameOrID, meta); err == nil {

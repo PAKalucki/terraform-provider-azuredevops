@@ -247,3 +247,79 @@ func createResourceData(t *testing.T, projectID string, groupName string) *schem
 	}
 	return resourceData
 }
+
+func TestGroupDataSourceStorageKey(t *testing.T) {
+	project := uuid.New()
+	origin, local := uuid.New(), uuid.New()
+	projectDescriptor := "project"
+	domain := "vstfs:///Classification/TeamProject/" + project.String()
+	for _, tc := range []struct {
+		name   string
+		result *graph.GraphStorageKeyResult
+	}{
+		{"local ID", &graph.GraphStorageKeyResult{Value: &local}},
+		{"missing key", &graph.GraphStorageKeyResult{}},
+		{"missing response", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := createResourceData(t, project.String(), "Reviewers")
+			api := azdosdkmocks.NewMockGraphClient(gomock.NewController(t))
+			clients := &client.AggregatedClient{Ctx: t.Context(), GraphClient: api}
+			api.EXPECT().GetDescriptor(clients.Ctx, graph.GetDescriptorArgs{StorageKey: &project}).Return(&graph.GraphDescriptorResult{Value: &projectDescriptor}, nil)
+			page := createPaginatedResponse("", groupMeta{name: "Reviewers", descriptor: "vssgp.group", domain: domain, origin: "vsts", originId: origin.String()})
+			api.EXPECT().ListGroups(clients.Ctx, graph.ListGroupsArgs{ScopeDescriptor: &projectDescriptor}).Return(page, nil)
+			api.EXPECT().GetStorageKey(clients.Ctx, graph.GetStorageKeyArgs{SubjectDescriptor: converter.String("vssgp.group")}).Return(tc.result, nil)
+			err := dataSourceGroupRead(d, clients)
+			if tc.result == nil || tc.result.Value == nil {
+				require.ErrorContains(t, err, "storage key")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "vssgp.group", d.Id())
+			require.Equal(t, origin.String(), d.Get("origin_id"))
+			require.Equal(t, local.String(), d.Get("group_id"))
+		})
+	}
+}
+
+func TestGroupDataSourceSkipsIncompleteProjectGroups(t *testing.T) {
+	api := azdosdkmocks.NewMockGraphClient(gomock.NewController(t))
+	clients := &client.AggregatedClient{Ctx: t.Context(), GraphClient: api}
+	page := createPaginatedResponse("", groupMeta{name: "Reviewers", domain: "vstfs:///Classification/TeamProject/" + uuid.NewString()})
+	*page.GraphGroups = append(*page.GraphGroups, graph.GraphGroup{})
+	api.EXPECT().ListGroups(clients.Ctx, gomock.Any()).Return(page, nil)
+	groups, err := getGroupsForDescriptor(clients, "project")
+	require.NoError(t, err)
+	require.Len(t, *groups, 1)
+}
+
+func TestStorageKeyDataSourceResponses(t *testing.T) {
+	key := uuid.New()
+	for _, tc := range []struct {
+		name   string
+		result *graph.GraphStorageKeyResult
+		err    error
+		want   string
+	}{
+		{"resolved", &graph.GraphStorageKeyResult{Value: &key}, nil, ""},
+		{"missing descriptor", nil, azuredevops.WrappedError{StatusCode: converter.Int(404)}, "vssgp.group"},
+		{"no response", nil, nil, "storage key"},
+		{"empty response", &graph.GraphStorageKeyResult{}, nil, "storage key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := azdosdkmocks.NewMockGraphClient(gomock.NewController(t))
+			clients := &client.AggregatedClient{Ctx: t.Context(), GraphClient: api}
+			d := schema.TestResourceDataRaw(t, DataStorageKey().Schema, map[string]interface{}{"descriptor": "vssgp.group"})
+			api.EXPECT().GetStorageKey(t.Context(), graph.GetStorageKeyArgs{SubjectDescriptor: converter.String("vssgp.group")}).Return(tc.result, tc.err)
+			diags := dataSourceDataStorageKeyRead(t.Context(), d, clients)
+			if tc.want != "" {
+				require.True(t, diags.HasError())
+				require.Contains(t, diags[0].Summary, tc.want)
+				return
+			}
+			require.Empty(t, diags)
+			require.Equal(t, key.String(), d.Id())
+			require.Equal(t, key.String(), d.Get("storage_key"))
+		})
+	}
+}

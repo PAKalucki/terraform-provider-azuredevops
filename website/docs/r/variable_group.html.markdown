@@ -169,7 +169,7 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 * `delete` - (Defaults to 10 minutes) Used when deleting the Variable Group.
 
 ## Import
-**Variable groups containing secret values cannot be imported.**
+Azure DevOps masks secret values. Import can read the group metadata, but cannot recover the secrets. Review your configuration and plan before applying changes.
 
 Azure DevOps Variable groups can be imported using the project name/variable group ID or by the project Guid/variable group ID, e.g.
 
@@ -180,19 +180,16 @@ terraform import azuredevops_variable_group.example "Example Project/10"
 or
 
 ```sh
-terraform import azuredevops_variable_group.example 00000000-0000-0000-0000-000000000000/0
+terraform import azuredevops_variable_group.example 00000000-0000-0000-0000-000000000000/10
 ```
 
-_Note that for secret variables, the import command retrieve blank value in the tfstate._
+## PAT permissions
 
-## PAT Permissions Required
+- The [variable group API](https://learn.microsoft.com/en-us/rest/api/azure/devops/distributedtask/variablegroups/add?view=azure-devops-rest-7.1) documents `vso.variablegroups_manage` for creation and management.
+- Terraform also reads pipeline authorization and can change it through `allow_access`. The [project resource authorization API](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/authorizedresources/authorize-project-resources?view=azure-devops-rest-7.1) lists `vso.build_execute` and `vso.pipelineresources_manage`.
+- Import by project name requires access to look up that project. Key Vault integration also needs permission to use the service connection.
 
-- **Variable Groups**: Read, Create, & Manage
-- **Build**: Read & execute
-- **Project and Team**: Read
-- **Token Administration**: Read & manage
-- **Tokens**: Read & manage
-- **Work Items**: Read
+These are API requirements. The minimum combined set of PAT scopes for each configuration has not been verified.
 
 ## Write-only secret inputs
 

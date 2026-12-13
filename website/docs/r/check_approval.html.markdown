@@ -57,8 +57,12 @@ resource "azuredevops_environment" "example" {
   name       = "Example Environment"
 }
 
+variable "entra_group_object_id" {
+  type = string
+}
+
 resource "azuredevops_group" "example" {
-  display_name = "some-azdo-group"
+  origin_id = var.entra_group_object_id
 }
 
 resource "azuredevops_check_approval" "example" {
@@ -68,7 +72,7 @@ resource "azuredevops_check_approval" "example" {
 
   requester_can_approve = true
   approvers = [
-    azuredevops_group.example.origin_id,
+    azuredevops_group.example.group_id,
   ]
 }
 ```
@@ -83,7 +87,7 @@ The following arguments are supported:
 
 * `target_resource_type` - (Required) The type of resource being protected by the check. Valid values: `endpoint`, `environment`, `queue`, `repository`, `securefile`, `variablegroup`. Changing this forces a new Approval Check to be created.
 
-* `approvers` - (Required) Specifies a list of approver IDs.
+* `approvers` - (Required) Azure DevOps identity UUIDs of users and groups. For a linked Entra group, `origin_id` identifies the directory object while `group_id` identifies the approver in Azure DevOps. For an existing Graph descriptor, use `data.azuredevops_storage_key.example.storage_key`.
 
 ---
 

@@ -22,7 +22,7 @@ data "azuredevops_group" "example" {
 }
 
 output "group_id" {
-  value = data.azuredevops_group.example.id
+  value = data.azuredevops_group.example.group_id
 }
 
 output "group_descriptor" {
@@ -34,11 +34,11 @@ data "azuredevops_group" "example-collection-group" {
 }
 
 output "collection_group_id" {
-  value = data.azuredevops_group.example.id
+  value = data.azuredevops_group.example-collection-group.group_id
 }
 
 output "collection_group_descriptor" {
-  value = data.azuredevops_group.example.descriptor
+  value = data.azuredevops_group.example-collection-group.descriptor
 }
 ```
 
@@ -66,7 +66,7 @@ The following attributes are exported:
 
 * `origin_id` - The unique identifier from the system of origin. Typically a sid, object id or Guid. Linking and unlinking operations can cause this value to change for a user because the user is not backed by a different provider and has a different unique id in the new provider.
 
-* `group_id` - The ID of the group.
+* `group_id` - The Azure DevOps [Graph storage key](https://learn.microsoft.com/en-us/rest/api/azure/devops/graph/storage-keys/get?view=azure-devops-rest-7.1). Use this UUID for reviewer policies and approval checks.
 
 ## Relevant Links
 

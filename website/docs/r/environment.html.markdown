@@ -62,5 +62,5 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 Azure DevOps Environments can be imported using the project ID and environment ID, e.g.:
 
 ```sh
-terraform import azuredevops_environment.example 00000000-0000-0000-0000-000000000000/0
+terraform import azuredevops_environment.example 00000000-0000-0000-0000-000000000000/10
 ```

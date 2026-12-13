@@ -86,7 +86,7 @@ func ResourceBuildDefinition() *schema.Resource {
 		ReadContext:   resourceBuildDefinitionRead,
 		UpdateContext: resourceBuildDefinitionUpdate,
 		DeleteContext: resourceBuildDefinitionDelete,
-		Importer:      tfhelper.ImportProjectQualifiedResource(),
+		Importer:      tfhelper.ImportProjectQualifiedResourceInteger(),
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(30 * time.Minute),
 			Read:   schema.DefaultTimeout(5 * time.Minute),

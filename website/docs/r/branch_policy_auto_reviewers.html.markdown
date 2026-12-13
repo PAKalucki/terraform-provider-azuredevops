@@ -24,9 +24,9 @@ resource "azuredevops_git_repository" "example" {
   }
 }
 
-resource "azuredevops_user_entitlement" "example" {
-  principal_name       = "mail@email.com"
-  account_license_type = "basic"
+data "azuredevops_group" "reviewers" {
+  project_id = azuredevops_project.example.id
+  name       = "Contributors"
 }
 
 resource "azuredevops_branch_policy_auto_reviewers" "example" {
@@ -36,7 +36,7 @@ resource "azuredevops_branch_policy_auto_reviewers" "example" {
   blocking = true
 
   settings {
-    auto_reviewer_ids  = [azuredevops_user_entitlement.example.id]
+    auto_reviewer_ids  = [data.azuredevops_group.reviewers.group_id]
     submitter_can_vote = false
     message            = "Auto reviewer"
     path_filters       = ["*/src/*.ts"]
@@ -69,7 +69,7 @@ The following arguments are supported:
 
 A `settings` block supports the following:
 
-* `auto_reviewer_ids` - (Required) Required reviewers ids. Supports multiples user Ids.
+* `auto_reviewer_ids` - (Required) Azure DevOps identity UUIDs of required reviewers. Use `azuredevops_user_entitlement.example.id` for a user or the group’s `group_id` for a team or group. A Graph descriptor or an external directory object ID can refer to a different identifier.
 
 * `path_filters` - (Optional) Filter path(s) on which the policy is applied. Supports absolute paths, wildcards and multiple paths. Example: /WebApp/Models/Data.cs, /WebApp/* or *.cs,/WebApp/Models/Data.cs;ClientApp/Models/Data.cs.
 
@@ -117,7 +117,7 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 Azure DevOps Branch Policies can be imported using the project ID and policy configuration ID:
 
 ```sh
-terraform import azuredevops_branch_policy_auto_reviewers.example 00000000-0000-0000-0000-000000000000/0
+terraform import azuredevops_branch_policy_auto_reviewers.example 00000000-0000-0000-0000-000000000000/10
 ```
 
 Terraform tracks the policy by project and configuration ID. If someone recreates

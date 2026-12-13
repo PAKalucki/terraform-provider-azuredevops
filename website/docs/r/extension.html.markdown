@@ -14,8 +14,8 @@ Manages extension within Azure DevOps organization.
 ### Install Extension
 ```hcl
 resource "azuredevops_extension" "example" {
-  extension_id = "extension ID"
-  publisher_id = "publisher ID"
+  extension_id = "vss-code-search"
+  publisher_id = "ms"
 }
 ```
 

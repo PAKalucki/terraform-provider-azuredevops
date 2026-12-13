@@ -86,22 +86,18 @@ func dataSourceGroupRead(d *schema.ResourceData, m interface{}) error {
 		return fmt.Errorf("Could not find group with name %s", groupName)
 	}
 
+	if targetGroup.Descriptor == nil || *targetGroup.Descriptor == "" {
+		return fmt.Errorf("missing descriptor for group %s", groupName)
+	}
+	key, err := readStorageKey(clients.Ctx, clients, *targetGroup.Descriptor)
+	if err != nil {
+		return err
+	}
 	d.SetId(*targetGroup.Descriptor)
 	d.Set("descriptor", targetGroup.Descriptor)
 	d.Set("origin", targetGroup.Origin)
 	d.Set("origin_id", targetGroup.OriginId)
-
-	storageKey, err := clients.GraphClient.GetStorageKey(clients.Ctx, graph.GetStorageKeyArgs{
-		SubjectDescriptor: targetGroup.Descriptor,
-	})
-	if err != nil {
-		return err
-	}
-
-	if storageKey.Value != nil {
-		d.Set("group_id", storageKey.Value.String())
-	}
-	return nil
+	return d.Set("group_id", key)
 }
 
 func getProjectDescriptor(clients *client.AggregatedClient, projectID string) (string, error) {
@@ -119,6 +115,9 @@ func getProjectDescriptor(clients *client.AggregatedClient, projectID string) (s
 		return "", err
 	}
 
+	if descriptor == nil || descriptor.Value == nil || *descriptor.Value == "" {
+		return "", fmt.Errorf("missing descriptor for project %s", projectID)
+	}
 	return *descriptor.Value, nil
 }
 
@@ -152,8 +151,7 @@ func getGroupsForDescriptor(clients *client.AggregatedClient, projectDescriptor 
 				groups = append(groups, filteredGroups...)
 			} else {
 				for _, grp := range *newGroups {
-					domain := strings.ToLower(*grp.Domain)
-					if grp.Domain != nil && strings.HasPrefix(domain, "vstfs:///classification/teamproject/") {
+					if grp.Domain != nil && strings.HasPrefix(strings.ToLower(*grp.Domain), "vstfs:///classification/teamproject/") {
 						filteredGroups = append(filteredGroups, grp)
 					}
 				}
@@ -180,6 +178,9 @@ func getGroupsWithContinuationToken(clients *client.AggregatedClient, projectDes
 		return nil, "", err
 	}
 
+	if response == nil {
+		return nil, "", fmt.Errorf("missing Graph groups response")
+	}
 	if response.ContinuationToken != nil && len(*response.ContinuationToken) > 1 {
 		return nil, "", fmt.Errorf("Expected at most 1 continuation token, but found %d", len(*response.ContinuationToken))
 	}
@@ -194,7 +195,7 @@ func getGroupsWithContinuationToken(clients *client.AggregatedClient, projectDes
 
 func selectGroup(groups *[]graph.GraphGroup, groupName string) *graph.GraphGroup {
 	for _, group := range *groups {
-		if strings.EqualFold(*group.DisplayName, groupName) {
+		if group.DisplayName != nil && strings.EqualFold(*group.DisplayName, groupName) {
 			return &group
 		}
 	}

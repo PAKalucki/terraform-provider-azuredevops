@@ -6,7 +6,6 @@ import (
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -123,13 +122,11 @@ func dataSourceGroupsRead(d *schema.ResourceData, m interface{}) error {
 	for _, group := range fgroups {
 		grp := group.(map[string]interface{})
 
-		storageKey, err := clients.GraphClient.GetStorageKey(clients.Ctx, graph.GetStorageKeyArgs{
-			SubjectDescriptor: converter.String(grp["descriptor"].(string)),
-		})
+		storageKey, err := readStorageKey(clients.Ctx, clients, grp["descriptor"].(string))
 		if err != nil {
 			return err
 		}
-		grp["id"] = storageKey.Value.String()
+		grp["id"] = storageKey
 	}
 
 	d.SetId("groups-" + uuid.New().String())

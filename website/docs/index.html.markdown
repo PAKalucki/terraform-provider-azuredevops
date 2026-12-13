@@ -31,6 +31,16 @@ resource "azuredevops_project" "project" {
 }
 ```
 
+## Import existing resources
+
+Check the Import section on the resource page for its ID format. For build definitions, variable groups and work items, combine the project name or project UUID with the numeric ID of the object. For example, to import definition 1231 into an existing resource block, run
+
+```sh
+terraform import azuredevops_build_definition.example "Example Project/1231"
+```
+
+Check the resulting plan before applying. A pipeline name or run ID cannot identify a build definition. Other resources, including Git repositories and groups, use different identifiers.
+
 ## Authentication
 
 Authentication may be accomplished using an [Azure AD service principal](https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/service-principal-managed-identity) if your organization is connected to Entra ID, or by a [personal access token](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate).

@@ -67,5 +67,5 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 Azure DevOps Deployment Groups can be imported using the project ID and deployment group ID, e.g.:
 
 ```sh
-terraform import azuredevops_deployment_group.example 00000000-0000-0000-0000-000000000000/0
+terraform import azuredevops_deployment_group.example 00000000-0000-0000-0000-000000000000/10
 ```

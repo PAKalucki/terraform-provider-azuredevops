@@ -7,7 +7,6 @@ import (
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
-	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -37,17 +36,27 @@ func DataStorageKey() *schema.Resource {
 func dataSourceDataStorageKeyRead(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	clients := m.(*client.AggregatedClient)
 
-	storageKey, err := clients.GraphClient.GetStorageKey(clients.Ctx, graph.GetStorageKeyArgs{
-		SubjectDescriptor: converter.String(d.Get("descriptor").(string)),
-	})
+	descriptor := d.Get("descriptor").(string)
+	key, err := readStorageKey(ctx, clients, descriptor)
 	if err != nil {
 		if utils.ResponseWasNotFound(err) {
-			return diag.Errorf(" The specified descriptor %s does not exist.", storageKey)
+			return diag.Errorf("The specified descriptor %s does not exist.", descriptor)
 		}
-		return diag.FromErr(fmt.Errorf("Reading descriptor: %s. Error: %+v", storageKey, err))
+		return diag.FromErr(fmt.Errorf("reading storage key for descriptor %s: %w", descriptor, err))
 	}
+	d.SetId(key)
+	return diag.FromErr(d.Set("storage_key", key))
+}
 
-	d.SetId(storageKey.Value.String())
-	d.Set("storage_key", storageKey.Value.String())
-	return nil
+func readStorageKey(ctx context.Context, clients *client.AggregatedClient, descriptor string) (string, error) {
+	storageKey, err := clients.GraphClient.GetStorageKey(ctx, graph.GetStorageKeyArgs{
+		SubjectDescriptor: &descriptor,
+	})
+	if err != nil {
+		return "", err
+	}
+	if storageKey == nil || storageKey.Value == nil {
+		return "", fmt.Errorf("missing storage key for descriptor %s", descriptor)
+	}
+	return storageKey.Value.String(), nil
 }

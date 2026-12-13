@@ -709,16 +709,16 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 ## Import
 
-Azure DevOps Build Definitions can be imported using the project name/definitions Id or by the project Guid/definitions Id, e.g.
+Use `<project name or ID>/<definition ID>`. The second part is the positive numeric definition ID, such as the `definitionId` in the pipeline URL. Both the CLI and an `import` block use this format.
 
 ```sh
-terraform import azuredevops_build_definition.example "Example Project"/10
+terraform import azuredevops_build_definition.example "Example Project/10"
 ```
 
 or
 
 ```sh
-terraform import azuredevops_build_definition.example 00000000-0000-0000-0000-000000000000/0
+terraform import azuredevops_build_definition.example 00000000-0000-0000-0000-000000000000/10
 ```
 
 ## Write-only secret inputs

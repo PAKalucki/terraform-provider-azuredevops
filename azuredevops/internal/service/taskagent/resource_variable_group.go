@@ -61,7 +61,7 @@ func ResourceVariableGroup() *schema.Resource {
 			Update: schema.DefaultTimeout(10 * time.Minute),
 			Delete: schema.DefaultTimeout(10 * time.Minute),
 		},
-		Importer: tfhelper.ImportProjectQualifiedResource(),
+		Importer: tfhelper.ImportProjectQualifiedResourceInteger(),
 		Schema: map[string]*schema.Schema{
 			"project_id": {
 				Type:         schema.TypeString,

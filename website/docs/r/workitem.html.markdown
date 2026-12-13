@@ -166,8 +166,8 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 ## Import
 
-Azure DevOps Work Item can be imported using the Project ID and Work Item ID, e.g.
+Import a work item using the project name or project UUID and the numeric work item ID.
 
 ```sh
-terraform import azuredevops_workitem.example 00000000-0000-0000-0000-000000000000/0
+terraform import azuredevops_workitem.example 00000000-0000-0000-0000-000000000000/10
 ```
