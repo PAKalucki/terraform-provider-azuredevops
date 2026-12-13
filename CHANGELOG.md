@@ -2,12 +2,11 @@
 
 ## Unreleased
 
+- Handle absent project references on generic endpoint lookup and reject ambiguous endpoint names.
 - Validate project-qualified numeric imports before lookup and clarify reviewer and approver group IDs.
 - Handle incomplete Graph group and storage key responses without panicking.
-
 - Reuse Azure CLI tokens per provider instance and improve discovery and authentication errors.
 - Restore HCP Terraform workload identity tokens. With `use_oidc = true`, failed OIDC authentication stops instead of falling back to another identity. A configured PAT still takes precedence.
-
 - Remove obsolete development presets, build/install scripts, CI examples and the unused OIDC workflow.
 - Consolidate development commands and update contributor, testing and debugging guidance.
 

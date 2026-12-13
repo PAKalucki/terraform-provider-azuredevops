@@ -519,17 +519,7 @@ func resourceServiceEndpointGenericV2Read(ctx context.Context, d *schema.Resourc
 		}
 	}
 
-	// Populate shared_project_ids
-	var sharedProjectIDs []string
-	// ServiceEndpointProjectReferences can be null, so we check for that
-	if serviceEndpoint.ServiceEndpointProjectReferences != nil {
-		for _, ref := range *serviceEndpoint.ServiceEndpointProjectReferences {
-			if ref.ProjectReference != nil && ref.ProjectReference.Id != nil &&
-				ref.ProjectReference.Id.String() != writeonly.Get(d, "project_id").(string) {
-				sharedProjectIDs = append(sharedProjectIDs, ref.ProjectReference.Id.String())
-			}
-		}
-	}
+	sharedProjectIDs := endpointSharedProjectIDs(serviceEndpoint, writeonly.Get(d, "project_id").(string))
 	// Preserve an omitted list on refresh, but clear shares removed remotely.
 	if _, configured := d.GetOk("shared_project_ids"); configured || len(sharedProjectIDs) > 0 {
 		if err := d.Set("shared_project_ids", sharedProjectIDs); err != nil {
@@ -538,6 +528,20 @@ func resourceServiceEndpointGenericV2Read(ctx context.Context, d *schema.Resourc
 	}
 
 	return nil
+}
+
+func endpointSharedProjectIDs(endpoint *serviceendpoint.ServiceEndpoint, projectID string) []string {
+	var ids []string
+	if endpoint.ServiceEndpointProjectReferences == nil {
+		return nil
+	}
+	for _, ref := range *endpoint.ServiceEndpointProjectReferences {
+		project := ref.ProjectReference
+		if project != nil && project.Id != nil && !strings.EqualFold(project.Id.String(), projectID) {
+			ids = append(ids, project.Id.String())
+		}
+	}
+	return ids
 }
 
 // resourceServiceEndpointGenericV2Update updates an existing service endpoint

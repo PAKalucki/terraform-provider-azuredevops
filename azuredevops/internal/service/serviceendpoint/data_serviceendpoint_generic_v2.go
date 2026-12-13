@@ -157,15 +157,7 @@ func dataServiceEndpointGenericV2Read(ctx context.Context, d *schema.ResourceDat
 		}
 	}
 
-	// Populate shared_project_ids
-	var sharedProjectIDs []string
-	for _, ref := range *serviceEndpoint.ServiceEndpointProjectReferences {
-		if ref.ProjectReference != nil && ref.ProjectReference.Id != nil &&
-			ref.ProjectReference.Id.String() != d.Get("project_id").(string) {
-			sharedProjectIDs = append(sharedProjectIDs, ref.ProjectReference.Id.String())
-		}
-	}
-	err = d.Set("shared_project_ids", sharedProjectIDs)
+	err = d.Set("shared_project_ids", endpointSharedProjectIDs(serviceEndpoint, projectID))
 	if err != nil {
 		return diag.FromErr(fmt.Errorf("error setting shared_project_ids: %w", err))
 	}
@@ -186,10 +178,19 @@ func findServiceEndpointByName(ctx context.Context, clients *client.AggregatedCl
 		return "", fmt.Errorf("no service endpoints found in project %s", projectID)
 	}
 
+	var match string
 	for _, endpoint := range *serviceEndpoints {
-		if endpoint.Name != nil && *endpoint.Name == endpointName && endpoint.Id != nil {
-			return endpoint.Id.String(), nil
+		if endpoint.Name == nil || *endpoint.Name != endpointName || endpoint.Id == nil {
+			continue
 		}
+		id := endpoint.Id.String()
+		if match != "" && match != id {
+			return "", fmt.Errorf("multiple service endpoints named %q in project %s. Specify the endpoint ID", endpointName, projectID)
+		}
+		match = id
+	}
+	if match != "" {
+		return match, nil
 	}
 
 	return "", fmt.Errorf("service endpoint with name '%s' not found in project %s", endpointName, projectID)
