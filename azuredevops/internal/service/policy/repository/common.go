@@ -38,11 +38,20 @@ type policyCrudArgs struct {
 
 // genBasePolicyResource creates a Resource with the common elements of a build policy
 func genBasePolicyResource(crudArgs *policyCrudArgs) *schema.Resource {
+	base := baseRepositoryPolicy()
 	return &schema.Resource{
+		Schema:   base.Schema,
+		Timeouts: base.Timeouts,
+		Importer: base.Importer,
 		Create:   genPolicyCreateFunc(crudArgs),
 		Read:     genPolicyReadFunc(crudArgs),
 		Update:   genPolicyUpdateFunc(crudArgs),
 		Delete:   genPolicyDeleteFunc(crudArgs),
+	}
+}
+
+func baseRepositoryPolicy() *schema.Resource {
+	return &schema.Resource{
 		Importer: tfhelper.ImportProjectQualifiedResourceInteger(),
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(10 * time.Minute),

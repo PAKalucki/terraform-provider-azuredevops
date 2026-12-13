@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/validate"
+
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
 	"github.com/google/uuid"
@@ -31,7 +33,7 @@ func ResourceGitRepositoryBranchLock() *schema.Resource {
 				Type:         schema.TypeString,
 				Required:     true,
 				ForceNew:     true,
-				ValidateFunc: validateLockBranch,
+				ValidateFunc: validate.BranchName,
 				DiffSuppressFunc: func(_ string, old, next string, _ *schema.ResourceData) bool {
 					return shortBranchName(old) == shortBranchName(next)
 				},
@@ -41,28 +43,12 @@ func ResourceGitRepositoryBranchLock() *schema.Resource {
 	}
 }
 
-func validateLockBranch(v interface{}, key string) ([]string, []error) {
-	name := v.(string)
-	short := shortBranchName(name)
-	if short == "" || (strings.HasPrefix(name, "refs/") && short == name) ||
-		strings.ContainsAny(short, " ~^:?*[\\\t\n\r") || strings.Contains(short, "..") ||
-		strings.Contains(short, "@{") || strings.HasSuffix(short, ".") {
-		return nil, []error{fmt.Errorf("%s must be a branch name or refs/heads/<branch>", key)}
-	}
-	for _, part := range strings.Split(short, "/") {
-		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
-			return nil, []error{fmt.Errorf("invalid branch name in %s", key)}
-		}
-	}
-	return nil, nil
-}
-
 func importBranchLock(_ context.Context, d *schema.ResourceData, _ interface{}) ([]*schema.ResourceData, error) {
 	id, name, ok := strings.Cut(d.Id(), "/")
 	if !ok || uuid.Validate(id) != nil {
 		return nil, fmt.Errorf("expected repository_id/branch")
 	}
-	if _, errs := validateLockBranch(name, "branch"); len(errs) > 0 {
+	if _, errs := validate.BranchName(name, "branch"); len(errs) > 0 {
 		return nil, errs[0]
 	}
 	d.Set("repository_id", id)

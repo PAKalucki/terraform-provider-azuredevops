@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/validate"
+
 	"github.com/PAKalucki/terraform-provider-azuredevops/azdosdkmocks"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
@@ -106,7 +108,7 @@ func TestBranchLockGuards(t *testing.T) {
 		})
 	}
 	for _, bad := range []string{"refs/tags/foo", "refs/heads/", "a//b", "a..b", "a.lock"} {
-		_, errs := validateLockBranch(bad, "branch")
+		_, errs := validate.BranchName(bad, "branch")
 		require.NotEmpty(t, errs)
 	}
 }
