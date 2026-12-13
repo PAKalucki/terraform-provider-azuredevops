@@ -2,7 +2,9 @@ package git
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -27,9 +29,20 @@ func ResourceGitRepositoryFile() *schema.Resource {
 			Update: schema.DefaultTimeout(10 * time.Minute),
 			Delete: schema.DefaultTimeout(10 * time.Minute),
 		},
+		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+			if d.NewValueKnown("content") && d.NewValueKnown("content_encoding") {
+				return validateFileEncoding(d.Get("content_encoding").(string), d.Get("content").(string))
+			}
+			return nil
+		},
 		Importer: &schema.ResourceImporter{
 			State: func(d *schema.ResourceData, m interface{}) ([]*schema.ResourceData, error) {
-				parts := strings.Split(d.Id(), ":")
+				id, binary := strings.CutPrefix(d.Id(), "base64:")
+				encoding := "text"
+				if binary {
+					encoding = "base64"
+				}
+				parts := strings.Split(id, ":")
 				branch := "refs/heads/master"
 
 				if len(parts) > 2 {
@@ -48,6 +61,7 @@ func ResourceGitRepositoryFile() *schema.Resource {
 
 				d.SetId(fmt.Sprintf("%s/%s", repoID, file))
 				d.Set("branch", branch)
+				d.Set("content_encoding", encoding)
 				d.Set("overwrite_on_create", false)
 
 				return []*schema.ResourceData{d}, nil
@@ -67,6 +81,11 @@ func ResourceGitRepositoryFile() *schema.Resource {
 				Required:    true,
 				ForceNew:    true,
 				Description: "The file path to manage",
+			},
+			"content_encoding": {
+				Type: schema.TypeString, Optional: true, Default: "text",
+				ValidateFunc: validation.StringInSlice([]string{"text", "base64"}, false),
+				Description:  "Interpret content as plain text or standard padded base64.",
 			},
 			"content": {
 				Type:        schema.TypeString,
@@ -120,7 +139,24 @@ func ResourceGitRepositoryFile() *schema.Resource {
 	}
 }
 
+func validateFileEncoding(encoding, content string) error {
+	switch encoding {
+	case "text":
+		return nil
+	case "base64":
+		if _, err := base64.StdEncoding.Strict().DecodeString(content); err != nil || strings.ContainsAny(content, "\r\n") {
+			return fmt.Errorf("content must use canonical standard base64 with padding and no line breaks")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported content_encoding")
+	}
+}
+
 func resourceGitRepositoryFileCreate(d *schema.ResourceData, m interface{}) error {
+	if err := validateFileEncoding(d.Get("content_encoding").(string), d.Get("content").(string)); err != nil {
+		return err
+	}
 	ctx := context.Background()
 	clients := m.(*client.AggregatedClient)
 
@@ -213,11 +249,11 @@ func resourceGitRepositoryFileRead(d *schema.ResourceData, m interface{}) error 
 		return nil
 	}
 
-	// Get the repository item if it exists
+	binary := d.Get("content_encoding").(string) == "base64"
 	repoItem, err := clients.GitReposClient.GetItem(ctx, git.GetItemArgs{
 		RepositoryId:   &repoId,
 		Path:           &file,
-		IncludeContent: converter.Bool(true),
+		IncludeContent: converter.Bool(!binary),
 		VersionDescriptor: &git.GitVersionDescriptor{
 			Version:     converter.String(shortBranchName(branch)),
 			VersionType: &git.GitVersionTypeValues.Branch,
@@ -236,7 +272,28 @@ func resourceGitRepositoryFileRead(d *schema.ResourceData, m interface{}) error 
 		return fmt.Errorf("reading commit for file %q in repository %s on branch %q: %w", file, repoId, branch, err)
 	}
 
-	d.Set("content", repoItem.Content)
+	if binary {
+		// Resolve bytes at the metadata commit, even if the branch advanced.
+		stream, err := clients.GitReposClient.GetItemContent(ctx, git.GetItemContentArgs{
+			RepositoryId: &repoId, Path: &file,
+			VersionDescriptor: &git.GitVersionDescriptor{Version: repoItem.CommitId, VersionType: &git.GitVersionTypeValues.Commit},
+		})
+		if err != nil {
+			return fmt.Errorf("reading binary repository file %q: %w", file, err)
+		}
+		if stream == nil {
+			return fmt.Errorf("missing binary content stream for %q", file)
+		}
+		defer stream.Close()
+		data, err := io.ReadAll(stream)
+		if err != nil {
+			return fmt.Errorf("reading binary repository file %q: %w", file, err)
+		}
+		d.Set("content", base64.StdEncoding.EncodeToString(data))
+	} else {
+		d.Set("content", repoItem.Content)
+		d.Set("content_encoding", "text")
+	}
 	d.Set("repository_id", repoId)
 	d.Set("file", file)
 
@@ -266,6 +323,9 @@ func resourceGitRepositoryFileRead(d *schema.ResourceData, m interface{}) error 
 }
 
 func resourceGitRepositoryFileUpdate(d *schema.ResourceData, m interface{}) error {
+	if err := validateFileEncoding(d.Get("content_encoding").(string), d.Get("content").(string)); err != nil {
+		return err
+	}
 	clients := m.(*client.AggregatedClient)
 	ctx := context.Background()
 
@@ -286,8 +346,8 @@ func resourceGitRepositoryFileUpdate(d *schema.ResourceData, m interface{}) erro
 		}
 		args := gitRepositoryPushArgs(d, objectID, git.VersionControlChangeTypeValues.Edit)
 		commits := *args.Push.Commits
-		if *commits[0].Comment == fmt.Sprintf("Add %s", file) {
-			*commits[0].Comment = fmt.Sprintf("Update %s", file)
+		if commits[0].Comment == nil || *commits[0].Comment == fmt.Sprintf("Add %s", file) {
+			commits[0].Comment = converter.String(fmt.Sprintf("Update %s", file))
 		}
 
 		_, err = clients.GitReposClient.CreatePush(ctx, *args)
@@ -472,6 +532,10 @@ func gitRepositoryPushArgs(d *schema.ResourceData, objectID string, changeType g
 	file := d.Get("file").(string)
 	branch := d.Get("branch").(string)
 
+	contentType := git.ItemContentTypeValues.RawText
+	if d.Get("content_encoding").(string) == "base64" {
+		contentType = git.ItemContentTypeValues.Base64Encoded
+	}
 	change := git.GitChange{
 		ChangeType: &changeType,
 		Item: git.GitItem{
@@ -479,7 +543,7 @@ func gitRepositoryPushArgs(d *schema.ResourceData, objectID string, changeType g
 		},
 		NewContent: &git.ItemContent{
 			Content:     &content,
-			ContentType: &git.ItemContentTypeValues.RawText,
+			ContentType: &contentType,
 		},
 	}
 	args := &git.CreatePushArgs{

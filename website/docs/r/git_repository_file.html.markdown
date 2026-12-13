@@ -1,7 +1,8 @@
 ---
 layout: "azuredevops"
 page_title: "AzureDevops: azuredevops_git_repository_file"
-description: |- Manage files within an Azure DevOps Git repository.
+description: |-
+  Manage files within an Azure DevOps Git repository.
 ---
 
 # azuredevops_git_repository_file
@@ -33,6 +34,22 @@ resource "azuredevops_git_repository_file" "example" {
   branch              = "refs/heads/master"
   commit_message      = "First commit"
   overwrite_on_create = false
+}
+```
+
+### Binary content
+
+```hcl
+variable "repository_id" {
+  type = string
+}
+
+resource "azuredevops_git_repository_file" "icon" {
+  repository_id    = var.repository_id
+  branch           = "refs/heads/main"
+  file             = "assets/icon.png"
+  content_encoding = "base64"
+  content          = filebase64("${path.module}/icon.png")
 }
 ```
 
@@ -84,6 +101,9 @@ The following arguments are supported:
 * `file` - (Required) The path of the file to manage.
  
 * `content` - (Required) The file content.
+* `content_encoding` (optional) defaults to `text`. Use `base64` for small binary files with standard padding and no line breaks. Refresh reads raw bytes at the selected commit and stores canonical base64. A remote edit appears as a change on the next plan. The usual `overwrite_on_create` and deletion rules apply.
+
+Base64 increases state size by roughly one third and provides no secrecy. Keep confidential files out of configuration, Git and Terraform state.
 
 ---
 
@@ -138,6 +158,12 @@ To import a file from a branch other than `master`, append `:` and the branch na
 
 ```sh
 terraform import azuredevops_git_repository_file.example 00000000-0000-0000-0000-000000000000/.gitignore:refs/heads/master
+```
+
+Prefix the import ID with `base64:` to read bytes from the first refresh. Match `content_encoding = "base64"` in configuration. Existing import IDs retain text mode.
+
+```sh
+terraform import azuredevops_git_repository_file.icon base64:00000000-0000-0000-0000-000000000001/assets/icon.png:refs/heads/main
 ```
 
 ## Relevant Links
