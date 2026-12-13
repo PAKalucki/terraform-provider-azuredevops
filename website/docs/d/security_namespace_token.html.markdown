@@ -135,6 +135,30 @@ output "build_def_token" {
 }
 ```
 
+### Release project and folder
+
+Two namespaces have the name `ReleaseManagement`. Use the ID below for release definitions. Omitting `path` selects the entire project. A nested folder such as `/Delivery/Stable` or `\Delivery\Stable` produces `PROJECT_GUID/Delivery/Stable`. An empty path, root, mixed separators, dot segments, numeric final component or extra identifier is rejected.
+
+```hcl
+data "azuredevops_security_namespace_token" "stable" {
+  namespace_id = "c788c23e-1b46-4162-8f5e-d7585343b5de"
+  identifiers = {
+    project_id = var.project_id
+    path       = azuredevops_release_folder.stable.path
+  }
+}
+
+resource "azuredevops_security_permissions" "stable" {
+  namespace_id = data.azuredevops_security_namespace_token.stable.namespace_id
+  token        = data.azuredevops_security_namespace_token.stable.token
+  principal    = var.subject_descriptor
+  replace      = false
+  permissions  = { ViewReleaseDefinition = "Allow" }
+}
+```
+
+Pass the Azure DevOps Graph subject descriptor of the intended group in `subject_descriptor`. This example merges only the view bit at the selected folder.
+
 ### Using Namespace ID
 
 ```hcl
@@ -191,6 +215,7 @@ Different namespaces require different identifiers:
 | **AuditLog** | None | None | `{}` |
 | **BuildAdministration** | None | None | `{}` |
 | **Server** | None | None | `{}` |
+| **ReleaseManagement** (definitions ID only) | `project_id` | `path` | `{ project_id = "...", path = "/Delivery/Stable" }` |
 | **VersionControlPrivileges** | None | None | `{}` |
 
 ## Attributes Reference

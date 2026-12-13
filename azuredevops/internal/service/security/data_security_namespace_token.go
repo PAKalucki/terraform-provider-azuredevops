@@ -395,6 +395,11 @@ var namespaceTokenTemplates = map[utils.SecurityNamespaceID]TokenTemplate{
 			return "FrameworkGlobalSecurity", nil
 		},
 	},
+	// This namespace shares its display name with the release task editor.
+	utils.SecurityNamespaceIDValues.ReleaseManagement2: {
+		RequiredIdentifiers: []string{"project_id"}, OptionalIdentifiers: []string{"path"},
+		BuildFunc: releasePermissionToken,
+	},
 	// VersionControlPrivileges namespace
 	utils.SecurityNamespaceIDValues.VersionControlPrivileges: {
 		RequiredIdentifiers: []string{},
@@ -479,6 +484,9 @@ func dataSecurityNamespaceTokenRead(d *schema.ResourceData, m interface{}) error
 			return fmt.Errorf("invalid namespace_id: %v", err)
 		}
 	} else if nsName, ok := d.GetOk("namespace_name"); ok {
+		if strings.EqualFold(nsName.(string), "ReleaseManagement") {
+			return fmt.Errorf("ReleaseManagement is ambiguous, specify namespace_id c788c23e-1b46-4162-8f5e-d7585343b5de for release definitions")
+		}
 		// Query namespaces to find by name
 		namespaces, err := clients.SecurityClient.QuerySecurityNamespaces(clients.Ctx, security.QuerySecurityNamespacesArgs{})
 		if err != nil {
@@ -566,4 +574,34 @@ func generateToken(d *schema.ResourceData, namespaceID uuid.UUID, clients *clien
 
 	// This should never happen since all templates now have BuildFunc
 	return "", fmt.Errorf("no token generation function available for namespace %s", namespaceID.String())
+}
+
+func releasePermissionToken(ids map[string]string, _ *client.AggregatedClient) (string, error) {
+	for k := range ids {
+		if k != "project_id" && k != "path" {
+			return "", fmt.Errorf("unsupported release identifier %q", k)
+		}
+	}
+	project, err := uuid.Parse(ids["project_id"])
+	if err != nil || project == uuid.Nil || !strings.EqualFold(project.String(), ids["project_id"]) {
+		return "", fmt.Errorf("expected a release project GUID")
+	}
+	p, ok := ids["path"]
+	if !ok {
+		return project.String(), nil
+	}
+	if strings.Contains(p, "/") && strings.Contains(p, "\\") {
+		return "", fmt.Errorf("mixed release folder separators")
+	}
+	p = strings.TrimPrefix(strings.ReplaceAll(p, "\\", "/"), "/")
+	parts := strings.Split(p, "/")
+	for _, part := range parts {
+		if part == "" || strings.TrimSpace(part) != part || part == "." || part == ".." || strings.ContainsAny(part, "\r\n\t\x00") {
+			return "", fmt.Errorf("expected an unambiguous non-root release folder path")
+		}
+	}
+	if strings.Trim(parts[len(parts)-1], "0123456789") == "" {
+		return "", fmt.Errorf("numeric leaf is ambiguous with a release definition ID")
+	}
+	return project.String() + "/" + p, nil
 }

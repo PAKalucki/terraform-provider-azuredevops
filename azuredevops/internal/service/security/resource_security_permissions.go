@@ -305,6 +305,9 @@ func resourceGenericPermissionsRead(d *schema.ResourceData, m interface{}) error
 	}
 
 	acl := (*acls)[0]
+	if len(*acls) != 1 || acl.Token == nil || !strings.EqualFold(*acl.Token, token) {
+		return fmt.Errorf("expected one ACL matching the requested token")
+	}
 	if acl.AcesDictionary == nil {
 		d.SetId("")
 		log.Printf("[INFO] No ACEs found for principal %s. Removing from state", principal)
@@ -420,6 +423,9 @@ func resourceGenericPermissionsDelete(d *schema.ResourceData, m interface{}) err
 	}
 
 	acl := (*acls)[0]
+	if len(*acls) != 1 || acl.Token == nil || !strings.EqualFold(*acl.Token, token) {
+		return fmt.Errorf("expected one ACL matching the requested token")
+	}
 	if acl.AcesDictionary == nil {
 		log.Printf("[INFO] No ACEs found for principal %s, nothing to delete", principal)
 		return nil
