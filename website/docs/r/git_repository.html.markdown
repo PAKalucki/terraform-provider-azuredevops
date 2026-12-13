@@ -267,6 +267,10 @@ The following arguments are supported:
 
 * `parent_repository_id` - (Optional) The source repository ID. Required for `Fork`. For compatibility, `Uninitialized` with a parent also creates a fork. Omit the parent for `Clean`, `Import`, or an empty repository. This setting only applies during creation. It cannot turn an existing repository into a fork or change its parent. Check `is_fork` on repositories created with older provider versions.
 
+* `disable_on_destroy` - (Optional) Set to `true` to disable the repository and retain its history when Terraform removes or replaces this resource. Defaults to `false` (delete). Apply this setting before removing the resource. Changing the setting alone does not update the remote repository.
+
+  Terraform verifies the disabled status before releasing the repository from state. A failed disable never falls back to deletion. Retained repositories still occupy their names, so replacement or recreation under the same name can fail. To resume management, import by project and repository ID, set `disabled = true` to keep it disabled, then change `disabled` to `false` to re-enable it. Reapply `disable_on_destroy` after import. Retention does not protect against removal of the entire project or destruction of separately managed files or branches.
+
 * `disabled` - (Optional) The ability to disable or enable the repository. Defaults to `false`.
 
 ---

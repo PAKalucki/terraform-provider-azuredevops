@@ -165,6 +165,12 @@ func ResourceGitRepository() *schema.Resource {
 				Computed:     true,
 				ValidateFunc: validation.NoZeroValues,
 			},
+			"disable_on_destroy": {
+				Type:        schema.TypeBool,
+				Optional:    true,
+				Default:     false,
+				Description: "Disable and retain the repository when removing it from Terraform.",
+			},
 			"disabled": {
 				Type:     schema.TypeBool,
 				Optional: true,
@@ -374,6 +380,10 @@ func resourceGitRepositoryRead(d *schema.ResourceData, m interface{}) error {
 }
 
 func resourceGitRepositoryUpdate(d *schema.ResourceData, m interface{}) error {
+	// This policy is stored in Terraform only, even when the repo is disabled.
+	if d.HasChange("disable_on_destroy") && !d.HasChangesExcept("disable_on_destroy") {
+		return nil
+	}
 	clients := m.(*client.AggregatedClient)
 
 	repo, initialization, projectID, err := expandGitRepository(d)
@@ -399,6 +409,14 @@ func resourceGitRepositoryUpdate(d *schema.ResourceData, m interface{}) error {
 		return fmt.Errorf("Looking up repository with ID %s and Name %s. Error: %v", *repo.Id, *repo.Name, err)
 	}
 
+	if repoExist == nil {
+		d.SetId("")
+		return nil
+	}
+	if repoExist.IsDisabled == nil {
+		return fmt.Errorf("missing disabled status for repository %s", repo.Id.String())
+	}
+
 	// Enable before update to match the config, disabled repository cannot be updated. Disabled -> Enabled
 	if *repoExist.IsDisabled && !disabled {
 		repoExist, err = updateIsDisabledGitRepository(clients, repo.Id.String(), projectID.String(), disabled)
@@ -408,6 +426,12 @@ func resourceGitRepositoryUpdate(d *schema.ResourceData, m interface{}) error {
 	}
 
 	if *repoExist.IsDisabled {
+		// Import cannot recover the original initialization parameters. An
+		// initialized repository only records these values in state.
+		if d.HasChange("initialization") && !d.HasChangesExcept("initialization", "disable_on_destroy") &&
+			(repoExist.DefaultBranch != nil && *repoExist.DefaultBranch != "" || repoExist.Size != nil && *repoExist.Size > 0) {
+			return nil
+		}
 		return fmt.Errorf("A disabled repository cannot be updated, please enable the repository before attempting to update : %s", repo.Id.String())
 	}
 
@@ -443,29 +467,50 @@ func resourceGitRepositoryDelete(d *schema.ResourceData, m interface{}) error {
 	projectID := d.Get("project_id").(string)
 	clients := m.(*client.AggregatedClient)
 
-	_, err := uuid.Parse(repoID)
+	repoUUId, err := uuid.Parse(repoID)
 	if err != nil {
 		return fmt.Errorf("Invalid repository ID: %s", repoID)
 	}
 
-	// you cannot delete a disabled repo
 	repoActual, err := gitRepositoryRead(clients, repoID, repoName, projectID)
 	if err != nil {
 		if utils.ResponseWasNotFound(err) {
 			d.SetId("")
 			return nil
 		}
-		return fmt.Errorf("looking up repository with ID %s and Name %s. Error: %v", repoID, repoName, err)
+		return fmt.Errorf("looking up repository with ID %s and Name %s. Error: %w", repoID, repoName, err)
+	}
+	if repoActual == nil {
+		// The project listing, including disabled repositories, confirmed absence.
+		d.SetId("")
+		return nil
+	}
+	if repoActual.Id == nil || *repoActual.Id != repoUUId || repoActual.IsDisabled == nil {
+		return fmt.Errorf("cannot verify repository %s or its disabled status", repoID)
+	}
+
+	if d.Get("disable_on_destroy").(bool) {
+		if *repoActual.IsDisabled {
+			return nil
+		}
+		if _, err := updateIsDisabledGitRepository(clients, repoID, projectID, true); err != nil {
+			return fmt.Errorf("retaining repository %s: %w", repoID, err)
+		}
+		// A successful PATCH alone is insufficient to release ownership.
+		retained, err := gitRepositoryRead(clients, repoID, repoName, projectID)
+		if err != nil {
+			return fmt.Errorf("verifying disabled repository %s: %w", repoID, err)
+		}
+		if retained == nil || retained.Id == nil || *retained.Id != repoUUId || retained.IsDisabled == nil || !*retained.IsDisabled {
+			return fmt.Errorf("could not confirm repository %s was disabled", repoID)
+		}
+		return nil
 	}
 
 	if *repoActual.IsDisabled {
 		return fmt.Errorf("A disabled repository cannot be deleted, please enable the repository before attempting to delete : %s", repoID)
 	}
 
-	repoUUId, err := uuid.Parse(repoID)
-	if err != nil {
-		return fmt.Errorf("Parse repository ID to UUID: %s. Error: %+v", repoID, err)
-	}
 	err = clients.GitReposClient.DeleteRepository(clients.Ctx, git.DeleteRepositoryArgs{
 		RepositoryId: &repoUUId,
 	})
@@ -566,6 +611,9 @@ func gitRepositoryRead(clients *client.AggregatedClient, repoID string, repoName
 		Project:      converter.String(projectID),
 	})
 
+	if err == nil && repo == nil {
+		return nil, fmt.Errorf("empty repository response for %q", identifier)
+	}
 	// If the repository is disabled, the repository cannot be obtained through the GET API
 	if utils.ResponseWasNotFound(err) {
 		var allRepo *[]git.GitRepository
@@ -580,9 +628,11 @@ func gitRepositoryRead(clients *client.AggregatedClient, repoID string, repoName
 		if allRepo == nil {
 			return nil, fmt.Errorf("listing repositories returned an empty response")
 		}
+		repo = nil
+		_, idErr := uuid.Parse(repoID)
 		for _, gitRepo := range *allRepo {
 			if (gitRepo.Id != nil && strings.EqualFold(gitRepo.Id.String(), identifier)) ||
-				(gitRepo.Name != nil && strings.EqualFold(*gitRepo.Name, identifier)) {
+				(idErr != nil && gitRepo.Name != nil && strings.EqualFold(*gitRepo.Name, identifier)) {
 				repo = &gitRepo
 				break
 			}
@@ -609,6 +659,8 @@ func flattenGitRepository(d *schema.ResourceData, repository *git.GitRepository)
 	d.Set("url", repository.Url)
 	d.Set("web_url", repository.WebUrl)
 	d.Set("disabled", repository.IsDisabled)
+	// Materialize the local default on import and preserve the applied policy on refresh.
+	d.Set("disable_on_destroy", d.Get("disable_on_destroy"))
 	return nil
 }
 

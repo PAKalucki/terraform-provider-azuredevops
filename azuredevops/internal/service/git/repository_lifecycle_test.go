@@ -190,3 +190,144 @@ func TestRepositoryBranchIncompleteResponses(t *testing.T) {
 		require.Error(t, updateRefs(clients, git.UpdateRefsArgs{}))
 	}
 }
+
+func TestRepositoryDisableOnDestroy(t *testing.T) {
+	id, project := uuid.New(), uuid.NewString()
+	missing := azuredevops.WrappedError{StatusCode: converter.Int(404)}
+	denied := azuredevops.WrappedError{StatusCode: converter.Int(403)}
+	active := &git.GitRepository{Id: &id, IsDisabled: converter.Bool(false)}
+	disabled := &git.GitRepository{Id: &id, IsDisabled: converter.Bool(true)}
+	byID := git.GetRepositoryArgs{RepositoryId: converter.String(id.String()), Project: &project}
+	includeHidden := git.GetRepositoriesArgs{Project: &project, IncludeHidden: converter.Bool(true)}
+	patch := git.UpdateRepositoryArgs{RepositoryId: &id, Project: &project, NewRepositoryInfo: &git.GitRepository{IsDisabled: converter.Bool(true)}}
+	for _, tc := range []struct {
+		name string
+		fail bool
+	}{
+		{"disabled", false},
+		{"already disabled", false},
+		{"missing", false},
+		{"default delete", false},
+		{"denied", true},
+		{"patch failed", true},
+		{"still enabled", true},
+		{"verification denied", true},
+		{"empty response", true},
+		{"incomplete response", true},
+		{"mismatched id", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := azdosdkmocks.NewMockGitClient(gomock.NewController(t))
+			clients := &client.AggregatedClient{Ctx: t.Context(), GitReposClient: api}
+			cfg := map[string]any{"project_id": project}
+			if tc.name != "default delete" {
+				cfg["disable_on_destroy"] = true
+			}
+			d := schema.TestResourceDataRaw(t, ResourceGitRepository().Schema, cfg)
+			d.SetId(id.String())
+			// No DeleteRepository expectation in any retention scenario.
+			first := api.EXPECT().GetRepository(t.Context(), byID)
+			switch tc.name {
+			case "default delete":
+				first.Return(active, nil)
+				api.EXPECT().DeleteRepository(t.Context(), git.DeleteRepositoryArgs{RepositoryId: &id}).Return(nil)
+			case "already disabled":
+				first.Return(disabled, nil)
+			case "missing":
+				first.Return(nil, missing)
+				api.EXPECT().GetRepositories(t.Context(), includeHidden).Return(&[]git.GitRepository{
+					{Id: converter.ToPtr(uuid.New()), Name: converter.String(id.String())},
+				}, nil)
+			case "denied":
+				first.Return(nil, denied)
+			case "empty response":
+				first.Return(nil, nil)
+			case "incomplete response":
+				first.Return(&git.GitRepository{Id: &id}, nil)
+			case "mismatched id":
+				first.Return(&git.GitRepository{Id: converter.ToPtr(uuid.New()), IsDisabled: converter.Bool(false)}, nil)
+			default:
+				first.Return(active, nil)
+				change := api.EXPECT().UpdateRepository(t.Context(), patch).After(first)
+				if tc.name == "patch failed" {
+					change.Return(nil, denied)
+				} else {
+					change.Return(disabled, nil)
+					verify := api.EXPECT().GetRepository(t.Context(), byID).After(change)
+					switch tc.name {
+					case "still enabled":
+						verify.Return(active, nil)
+					case "verification denied":
+						verify.Return(nil, denied)
+					default:
+						verify.Return(nil, missing)
+						api.EXPECT().GetRepositories(t.Context(), includeHidden).Return(&[]git.GitRepository{*disabled}, nil)
+					}
+				}
+			}
+			err := resourceGitRepositoryDelete(d, clients)
+			if tc.fail {
+				require.Error(t, err)
+				require.Equal(t, id.String(), d.Id())
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestRepositoryRetentionStateOnlyUpdate(t *testing.T) {
+	api := azdosdkmocks.NewMockGitClient(gomock.NewController(t))
+	clients := &client.AggregatedClient{Ctx: t.Context(), GitReposClient: api}
+	r := ResourceGitRepository()
+	id, project := uuid.New(), uuid.New()
+	cfg := map[string]any{
+		"project_id": project.String(), "name": "retained", "disabled": true,
+		"initialization": []any{map[string]any{"init_type": "Clean"}},
+	}
+	d := schema.TestResourceDataRaw(t, r.Schema, cfg)
+	d.SetId(id.String())
+	cfg["disable_on_destroy"] = true
+	config := terraform.NewResourceConfigRaw(cfg)
+	diff, err := r.Diff(t.Context(), d.State(), config, clients)
+	require.NoError(t, err)
+	require.False(t, diff.Empty())
+	state, diags := r.Apply(t.Context(), d.State(), diff, clients)
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Equal(t, "true", state.Attributes["disable_on_destroy"])
+	diff, err = r.Diff(t.Context(), state, config, clients)
+	require.NoError(t, err)
+	require.True(t, diff.Empty(), "%v", diff)
+}
+
+func TestRepositoryRetentionImportDisabled(t *testing.T) {
+	api := azdosdkmocks.NewMockGitClient(gomock.NewController(t))
+	clients := &client.AggregatedClient{Ctx: t.Context(), GitReposClient: api}
+	r := ResourceGitRepository()
+	id, project := uuid.New(), uuid.New()
+	repo := &git.GitRepository{
+		Id: &id, Name: converter.String("retained"), Project: &core.TeamProjectReference{Id: &project},
+		DefaultBranch: converter.String("refs/heads/main"), IsDisabled: converter.Bool(true),
+	}
+	d := r.Data(nil)
+	d.SetId(id.String())
+	require.NoError(t, flattenGitRepository(d, repo))
+	require.Equal(t, "false", d.State().Attributes["disable_on_destroy"])
+	config := terraform.NewResourceConfigRaw(map[string]any{
+		"project_id": project.String(), "name": "retained", "disabled": true, "disable_on_destroy": true,
+		"initialization": []any{map[string]any{"init_type": "Clean"}},
+	})
+	diff, err := r.Diff(t.Context(), d.State(), config, clients)
+	require.NoError(t, err)
+	require.False(t, diff.Empty())
+	require.False(t, diff.RequiresNew())
+	api.EXPECT().GetRepository(t.Context(), git.GetRepositoryArgs{
+		RepositoryId: converter.String(id.String()), Project: converter.String(project.String()),
+	}).Return(repo, nil)
+	state, diags := r.Apply(t.Context(), d.State(), diff, clients)
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Equal(t, id.String(), state.ID)
+	diff, err = r.Diff(t.Context(), state, config, clients)
+	require.NoError(t, err)
+	require.True(t, diff.Empty(), "%v", diff)
+}
