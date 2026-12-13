@@ -36,8 +36,10 @@ func ResourceGitRepositoryFiles() *schema.Resource {
 			return nil
 		},
 		Schema: map[string]*schema.Schema{
-			"repository_id":         {Type: schema.TypeString, Required: true, ForceNew: true, ValidateFunc: validation.IsUUID},
-			"branch":                {Type: schema.TypeString, Required: true, ForceNew: true, ValidateFunc: validate.BranchName},
+			"repository_id": {Type: schema.TypeString, Required: true, ForceNew: true, ValidateFunc: validation.IsUUID},
+			"branch": {Type: schema.TypeString, Required: true, ForceNew: true, ValidateFunc: validate.BranchName, DiffSuppressFunc: func(_ string, old, next string, _ *schema.ResourceData) bool {
+				return shortBranchName(old) == shortBranchName(next)
+			}},
 			"commit_message":        {Type: schema.TypeString, Optional: true, Default: "Update managed files", ValidateFunc: validation.StringIsNotWhiteSpace},
 			"delete_commit_message": {Type: schema.TypeString, Optional: true, Default: "Delete managed files", ValidateFunc: validation.StringIsNotWhiteSpace},
 			"file": {Type: schema.TypeList, Required: true, MinItems: 1, Elem: &schema.Resource{Schema: map[string]*schema.Schema{

@@ -9,6 +9,7 @@ import (
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/git"
 	"github.com/stretchr/testify/require"
@@ -93,4 +94,15 @@ func TestFileSetImport(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "docs/notes", d.Get("file.0.path"))
 	require.Equal(t, "base64", d.Get("file.1.content_encoding"))
+}
+
+func TestFileSetEquivalentBranch(t *testing.T) {
+	r := ResourceGitRepositoryFiles()
+	cfg := map[string]interface{}{"repository_id": fileRepository, "branch": fileBranch, "file": []interface{}{batchFile("a.txt", "unchanged")}}
+	d := schema.TestResourceDataRaw(t, r.Schema, cfg)
+	d.SetId(fileRepository + "/feature/example")
+	cfg["branch"] = "feature/example"
+	diff, err := r.Diff(t.Context(), d.State(), terraform.NewResourceConfigRaw(cfg), nil)
+	require.NoError(t, err)
+	require.True(t, diff.Empty(), "%v", diff)
 }
