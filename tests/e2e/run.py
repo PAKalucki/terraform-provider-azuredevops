@@ -49,7 +49,7 @@ def check_schema(schema):
             expected.update((name, field) for field in fields)
     actual = {(name, path) for name, resource in schema["resource_schemas"].items()
               for path in secret_paths(resource["block"])}
-    require(actual == expected and len(actual) >= 70,
+    require(actual == expected and len(actual) >= 72,
             f"Missing {sorted(expected - actual)}, unexpected {sorted(actual - expected)}")
     print(f"PASS fixture validation and {len(actual)} sensitive write-only fields")
 
@@ -324,10 +324,16 @@ def lifecycle(tmp, env):
     api.identity = str(UUID(os.environ["E2E_IDENTITY"]))
     api.clean(prefix)
     identity_reads(env, api.projects["owner"])
-    draft = Terraform(tmp / "draft", HERE / "draft", env, [])
-    draft.env.update(TF_VAR_org=api.org, TF_VAR_owner=api.projects["owner"])
-    draft.plan("create", {f'azuredevops_serviceendpoint_workload_identity.smoke["{kind}"]'
-                          for kind in ("Application", "ManagedIdentity")})
+    hook_secrets = [secrets.token_hex(32) for _ in range(2)]
+    draft = Terraform(tmp / "draft", HERE / "draft", env, hook_secrets)
+    draft.env.update(TF_VAR_org=api.org, TF_VAR_owner=api.projects["owner"],
+                     TF_VAR_hook_password=hook_secrets[0], TF_VAR_hook_key=hook_secrets[1])
+    drafts = {f'azuredevops_serviceendpoint_workload_identity.smoke["{kind}"]'
+              for kind in ("Application", "ManagedIdentity")}
+    drafts.update(f"azuredevops_servicehook_webhook_pipelines.{event}" for event in ("failed", "deployed"))
+    draft.plan("create", drafts)
+    require(not draft.leaked, "A webhook credential appeared in the plan or Terraform output")
+    print("PASS run and stage webhook plans with no password or header disclosure")
 
     canaries = [secrets.token_hex(32) for _ in range(2)]
     env.update(TF_VAR_projects=projects, TF_VAR_prefix=prefix)

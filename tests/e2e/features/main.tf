@@ -131,3 +131,61 @@ resource "azuredevops_workitem_relation" "delivery" {
 data "azuredevops_users" "member" {
   principal_name = "member@example.invalid"
 }
+
+variable "feed_id" { type = string }
+variable "collection_id" { type = string }
+variable "shared_project_id" { type = string }
+variable "shared_feed_id" { type = string }
+variable "shared_view_id" { type = string }
+variable "dashboard_id" { type = string }
+
+resource "azuredevops_feed_upstream_sources" "packages" {
+  project_id = var.project_id
+  feed_id    = var.feed_id
+
+  source {
+    name          = "Shared packages"
+    type          = "internal"
+    protocol      = "nuget"
+    collection_id = var.collection_id
+    project_id    = var.shared_project_id
+    feed_id       = var.shared_feed_id
+    view_id       = var.shared_view_id
+  }
+
+  source {
+    name     = "NuGet"
+    type     = "public"
+    protocol = "nuget"
+    location = "https://api.nuget.org/v3/index.json"
+  }
+}
+
+resource "azuredevops_team_notification_delivery" "delivery" {
+  project_id          = var.project_id
+  team_id             = var.team_id
+  delivery_preference = "useDefault"
+}
+
+resource "azuredevops_dashboard_widget" "notes" {
+  project_id   = var.project_id
+  dashboard_id = var.dashboard_id
+  team_id      = var.team_id
+  name         = "Release checklist"
+  row          = 1
+  column       = 4
+  row_span     = 2
+  column_span  = 2
+  settings     = "## Release checklist\n- Review the deployment plan"
+}
+
+resource "azuredevops_release_folder" "delivery" {
+  project_id  = var.project_id
+  path        = "/Delivery"
+  description = "Classic releases"
+}
+
+resource "azuredevops_release_folder" "stable" {
+  project_id = var.project_id
+  path       = "${azuredevops_release_folder.delivery.path}/Stable"
+}

@@ -17,3 +17,46 @@ resource "azuredevops_serviceendpoint_workload_identity" "smoke" {
   service_principal_type = each.key
   draft                  = true
 }
+
+# Plan with ephemeral credentials. Never activate the test receivers.
+variable "hook_password" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+variable "hook_key" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+resource "azuredevops_servicehook_webhook_pipelines" "failed" {
+  project_id             = var.owner
+  url                    = "https://example.invalid/hooks"
+  business_justification = "Notify the release team about failed runs."
+
+  basic_auth_username            = "pipeline"
+  basic_auth_password_wo         = var.hook_password
+  basic_auth_password_wo_version = 1
+  http_headers_wo                = jsonencode({ "X-Hook-Key" = var.hook_key })
+  http_headers_wo_version        = 1
+
+  run_state_changed_event {
+    pipeline_id       = "42"
+    run_state_filter  = "Completed"
+    run_result_filter = "Failed"
+  }
+}
+
+resource "azuredevops_servicehook_webhook_pipelines" "deployed" {
+  project_id = var.owner
+  url        = "https://example.invalid/stages"
+
+  stage_state_changed_event {
+    pipeline_id         = "42"
+    stage_name          = "Deploy"
+    stage_state_filter  = "Completed"
+    stage_result_filter = "Succeeded"
+  }
+}

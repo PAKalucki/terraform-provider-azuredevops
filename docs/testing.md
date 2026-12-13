@@ -127,6 +127,10 @@ references first, remove just the run's shares, then its endpoints, paused and d
 definitions and groups. Verify the three projects and fixture repository remain.
 Never upload plans, state or debug logs.
 
+The pipeline webhook examples are planned with random, ephemeral password
+and header values. CI scans the saved plan, JSON and console output for both
+values. These subscriptions are never applied or used to send test events.
+
 The native workload identity service endpoint examples are plan-only in CI.
 Azure DevOps manages those endpoints' federated credentials and app-only
 deletion has failed in prior testing. Keep their live lifecycle supervised with

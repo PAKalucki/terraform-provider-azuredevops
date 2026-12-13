@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Configure ordered Azure Artifacts upstreams with `azuredevops_feed_upstream_sources`. Apply `clear = true` to remove the entire list.
+- Subscribe HTTPS webhooks to pipeline run and stage events with `azuredevops_servicehook_webhook_pipelines`, including write-only passwords and headers.
+- Manage team delivery preferences with `azuredevops_team_notification_delivery`.
+- Manage individual Markdown widgets on project and team dashboards with `azuredevops_dashboard_widget`.
+- Create, import and rename classic release folders with `azuredevops_release_folder`. Folders are retained by default.
 - Select additional branches for Code Search with `azuredevops_repository_policy_searchable_branches`.
 - Manage team iteration defaults, working days, bug behavior and backlog visibility with `azuredevops_work_team_settings`.
 - Manage related and dependency links between work items with `azuredevops_workitem_relation`.

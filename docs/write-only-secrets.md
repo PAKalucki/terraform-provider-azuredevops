@@ -63,7 +63,7 @@ no rotation field is added for a one-time repository import.
 
 ## Supported resource inputs
 
-This inventory covers 43 resources and 70 secret input paths, including existing
+This inventory covers 44 resources and 72 secret input paths, including existing
 Git import and Azure Resource Manager write-only credentials. It is generated
 from the provider schema. Non-secret write-only control fields are excluded. New scalar alternatives
 also have a corresponding `_wo_version` field. Nested paths represent fields
@@ -111,6 +111,7 @@ inside the named block.
 | `azuredevops_serviceendpoint_ssh` | `password_wo`, `private_key_wo` |
 | `azuredevops_serviceendpoint_visualstudiomarketplace` | `authentication_basic.password_wo`, `authentication_token.token_wo` |
 | `azuredevops_servicehook_storage_queue_pipelines` | `account_key_wo` |
+| `azuredevops_servicehook_webhook_pipelines` | `basic_auth_password_wo`, `http_headers_wo` |
 | `azuredevops_servicehook_webhook_tfs` | `basic_auth_password_wo` |
 | `azuredevops_variable_group` | `variable_wo.value_wo` |
 | `azuredevops_variable_group_variable` | `secret_value_wo` |

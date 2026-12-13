@@ -27,6 +27,7 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/permissions"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/policy/branch"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/policy/repository"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/release"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/security"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/securityroles"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/service/serviceendpoint"
@@ -73,6 +74,7 @@ func Provider() *schema.Provider {
 			"azuredevops_check_required_template":                     approvalsandchecks.ResourceCheckRequiredTemplate(),
 			"azuredevops_check_rest_api":                              approvalsandchecks.ResourceCheckRestAPI(),
 			"azuredevops_dashboard":                                   dashboard.ResourceDashboard(),
+			"azuredevops_dashboard_widget":                            dashboard.ResourceDashboardWidget(),
 			"azuredevops_deployment_group":                            taskagent.ResourceDeploymentGroup(),
 			"azuredevops_elastic_pool":                                taskagent.ResourceAgentPoolVMSS(),
 			"azuredevops_environment":                                 taskagent.ResourceEnvironment(),
@@ -81,6 +83,7 @@ func Provider() *schema.Provider {
 			"azuredevops_feed":                                        feed.ResourceFeed(),
 			"azuredevops_feed_permission":                             feed.ResourceFeedPermission(),
 			"azuredevops_feed_retention_policy":                       feed.ResourceFeedRetentionPolicy(),
+			"azuredevops_feed_upstream_sources":                       feed.ResourceFeedUpstreamSources(),
 			"azuredevops_git_permissions":                             permissions.ResourceGitPermissions(),
 			"azuredevops_git_repository":                              git.ResourceGitRepository(),
 			"azuredevops_git_repository_branch_lock":                  git.ResourceGitRepositoryBranchLock(),
@@ -99,6 +102,7 @@ func Provider() *schema.Provider {
 			"azuredevops_project_pipeline_retention_settings":         core.ResourceProjectPipelineRetentionSettings(),
 			"azuredevops_project_pipeline_settings":                   core.ResourceProjectPipelineSettings(),
 			"azuredevops_project_tags":                                core.ResourceProjectTag(),
+			"azuredevops_release_folder":                              release.ResourceReleaseFolder(),
 			"azuredevops_repository_policy_author_email_pattern":      repository.ResourceRepositoryPolicyAuthorEmailPatterns(),
 			"azuredevops_repository_policy_case_enforcement":          repository.ResourceRepositoryEnforceConsistentCase(),
 			"azuredevops_repository_policy_check_credentials":         repository.ResourceRepositoryPolicyCheckCredentials(),
@@ -157,12 +161,14 @@ func Provider() *schema.Provider {
 			"azuredevops_serviceendpoint_project_permissions":         serviceendpoint.ResourceServiceEndpointProjectPermissions(),
 			"azuredevops_servicehook_permissions":                     permissions.ResourceServiceHookPermissions(),
 			"azuredevops_servicehook_storage_queue_pipelines":         servicehook.ResourceServicehookStorageQueuePipelines(),
+			"azuredevops_servicehook_webhook_pipelines":               servicehook.ResourceServicehookWebhookPipelines(),
 			"azuredevops_servicehook_webhook_tfs":                     servicehook.ResourceServicehookWebhookTfs(),
 			"azuredevops_service_principal_entitlement":               memberentitlementmanagement.ResourceServicePrincipalEntitlement(),
 			"azuredevops_tagging_permissions":                         permissions.ResourceTaggingPermissions(),
 			"azuredevops_team":                                        core.ResourceTeam(),
 			"azuredevops_team_administrators":                         core.ResourceTeamAdministrators(),
 			"azuredevops_team_members":                                core.ResourceTeamMembers(),
+			"azuredevops_team_notification_delivery":                  core.ResourceTeamNotificationDelivery(),
 			"azuredevops_user_entitlement":                            memberentitlementmanagement.ResourceUserEntitlement(),
 			"azuredevops_variable_group":                              taskagent.ResourceVariableGroup(),
 			"azuredevops_variable_group_permissions":                  permissions.ResourceVariableGroupPermissions(),
