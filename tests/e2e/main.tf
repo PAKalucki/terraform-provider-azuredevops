@@ -86,3 +86,16 @@ resource "azuredevops_build_definition" "test" {
   queue_status = "disabled"
   features { skip_first_run = true }
 }
+
+# Read the credential-bearing connection via the public metadata data source.
+data "azuredevops_serviceendpoint_generic_v2" "metadata" {
+  project_id    = var.projects.owner
+  id            = azuredevops_serviceendpoint_generic_v2.test.id
+  expected_type = "generic"
+  lifecycle {
+    postcondition {
+      condition     = self.authorization_scheme == "UsernamePassword" && length(self.authorization_parameters) == 0
+      error_message = "The endpoint lookup must return the scheme without credentials."
+    }
+  }
+}

@@ -1,6 +1,7 @@
 package serviceendpoint
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azdosdkmocks"
@@ -65,7 +66,65 @@ func TestGenericEndpointLookupExactName(t *testing.T) {
 	api.EXPECT().GetServiceEndpoints(t.Context(), serviceendpoint.GetServiceEndpointsArgs{Project: &project}).Return(&[]serviceendpoint.ServiceEndpoint{
 		{}, {Name: &name}, {Name: converter.String("shared-prefix"), Id: &other}, {Name: &name, Id: &id},
 	}, nil)
-	api.EXPECT().GetServiceEndpointDetails(t.Context(), serviceendpoint.GetServiceEndpointDetailsArgs{Project: &project, EndpointId: &id}).Return(&serviceendpoint.ServiceEndpoint{Id: &id, Name: &name}, nil)
+	api.EXPECT().GetServiceEndpointDetails(t.Context(), serviceendpoint.GetServiceEndpointDetailsArgs{Project: &project, EndpointId: &id}).Return(&serviceendpoint.ServiceEndpoint{Id: &id, Name: &name, Type: converter.String("generic")}, nil)
 	require.Empty(t, dataServiceEndpointGenericV2Read(t.Context(), d, clients))
 	require.Equal(t, id.String(), d.Id())
+}
+
+func TestGenericEndpointLookupPublicMetadata(t *testing.T) {
+	for _, kind := range []string{"generic", "jfrogArtifactoryService", "jfrogDistributionService", "jfrogPlatformService", "jfrogXrayService"} {
+		t.Run(kind, func(t *testing.T) {
+			api := azdosdkmocks.NewMockServiceendpointClient(gomock.NewController(t))
+			clients := &client.AggregatedClient{Ctx: t.Context(), ServiceEndpointClient: api}
+			project, id, tenant, sub := uuid.NewString(), uuid.New(), uuid.NewString(), uuid.NewString()
+			d := schema.TestResourceDataRaw(t, DataServiceEndpointGenericV2().Schema, map[string]interface{}{
+				"project_id": project, "id": id.String(), "expected_type": kind,
+			})
+			const canary = "unpublished-credential"
+			ep := &serviceendpoint.ServiceEndpoint{
+				Id: &id, Name: converter.String("test"), Type: &kind,
+				Url:  converter.String("https://user:" + canary + "@example.invalid/artifactory?key=" + canary + "#" + canary),
+				Data: &map[string]string{"subscriptionId": sub, "extensionValue": canary, "creationMode": canary, "environment": canary},
+				Authorization: &serviceendpoint.EndpointAuthorization{
+					Scheme:     converter.String("UsernamePassword"),
+					Parameters: &map[string]string{"tenantId": tenant, "clientId": canary, "password": canary, "ApiKey": canary, "unknown": canary},
+				},
+			}
+			api.EXPECT().GetServiceEndpointDetails(t.Context(), gomock.Any()).Return(ep, nil).Times(2)
+			require.Empty(t, dataServiceEndpointGenericV2Read(t.Context(), d, clients))
+			require.Equal(t, "https://example.invalid/artifactory", d.Get("server_url"))
+			require.Equal(t, map[string]interface{}{"tenantId": tenant}, d.Get("authorization_parameters"))
+			require.Equal(t, map[string]interface{}{"subscriptionId": sub}, d.Get("data"))
+			state, err := json.Marshal(d.State())
+			require.NoError(t, err)
+			require.NotContains(t, string(state), canary)
+			ep.Authorization, ep.Data, ep.Url = nil, nil, nil
+			require.Empty(t, dataServiceEndpointGenericV2Read(t.Context(), d, clients))
+			for _, key := range []string{"authorization_parameters", "data", "authorization_scheme", "server_url"} {
+				require.Empty(t, d.Get(key), key)
+			}
+		})
+	}
+}
+
+func TestGenericEndpointLookupRejectsWrongOrIncompleteEndpoint(t *testing.T) {
+	project, id, wrong := uuid.NewString(), uuid.New(), uuid.New()
+	name, kind := "generic-test", "generic"
+	for _, ep := range []*serviceendpoint.ServiceEndpoint{
+		nil,
+		{},
+		{Id: &id, Name: &name},
+		{Id: &id, Type: &kind},
+		{Id: &wrong, Type: &kind, Name: &name},
+		{Id: &id, Type: &kind, Name: &name},
+	} {
+		api := azdosdkmocks.NewMockServiceendpointClient(gomock.NewController(t))
+		clients := &client.AggregatedClient{Ctx: t.Context(), ServiceEndpointClient: api}
+		d := schema.TestResourceDataRaw(t, DataServiceEndpointGenericV2().Schema, map[string]interface{}{
+			"project_id": project, "id": id.String(), "expected_type": "jfrogPlatformService",
+		})
+		api.EXPECT().GetServiceEndpointDetails(t.Context(), gomock.Any()).Return(ep, nil)
+		require.True(t, dataServiceEndpointGenericV2Read(t.Context(), d, clients).HasError())
+		require.Empty(t, d.Id())
+	}
 }
