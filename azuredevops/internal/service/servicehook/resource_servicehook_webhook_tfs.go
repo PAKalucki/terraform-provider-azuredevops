@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
 
@@ -39,6 +40,23 @@ func ResourceServicehookWebhookTfs() *schema.Resource {
 			Required:     true,
 			ValidateFunc: validation.IsURLWithHTTPorHTTPS,
 			Description:  "The URL to send HTTP POST to",
+		},
+		"business_justification": {
+			Type:     schema.TypeString,
+			Optional: true,
+			// Optional+Computed treats an explicit empty string as unset in SDKv2.
+			// Suppress only omission so a deliberate clear still produces a diff.
+			DiffSuppressFunc: func(key, old, new string, d *schema.ResourceData) bool {
+				raw := d.GetRawConfig()
+				return old != "" && new == "" && !raw.IsNull() && raw.IsKnown() && raw.GetAttr(key).IsNull()
+			},
+			Description: "Business justification for webhook delivery. Set an empty string to clear it.",
+			ValidateFunc: func(v interface{}, key string) ([]string, []error) {
+				if utf8.RuneCountInString(v.(string)) > 1024 {
+					return nil, []error{fmt.Errorf("%s must be at most 1024 characters", key)}
+				}
+				return nil, nil
+			},
 		},
 		"accept_untrusted_certs": {
 			Type:        schema.TypeBool,
@@ -177,6 +195,12 @@ func expandServicehookWebhookTfs(d *schema.ResourceData) *servicehooks.Subscript
 		"detailedMessagesToSend": writeonly.Get(d, "detailed_messages_to_send").(string),
 	}
 
+	// Leave an absent field out of new subscriptions. On an update an
+	// explicit empty string clears an existing justification.
+	if value := d.Get("business_justification").(string); value != "" || d.HasChange("business_justification") {
+		consumerInputs["businessJustification"] = value
+	}
+
 	// Add basic auth if provided
 	if username := writeonly.Get(d, "basic_auth_username").(string); username != "" {
 		consumerInputs["basicAuthUsername"] = username
@@ -228,6 +252,7 @@ func flattenServicehookWebhookTfs(d *schema.ResourceData, subscription *serviceh
 
 	// Azure DevOps omits default consumer settings on some subscriptions.
 	inputs := *subscription.ConsumerInputs
+	d.Set("business_justification", inputs["businessJustification"])
 	accept, err := strconv.ParseBool(inputs["acceptUntrustedCerts"])
 	d.Set("accept_untrusted_certs", err == nil && accept)
 	for key, field := range map[string]string{

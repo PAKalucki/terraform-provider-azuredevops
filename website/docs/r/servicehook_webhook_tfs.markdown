@@ -19,9 +19,10 @@ resource "azuredevops_project" "example" {
 }
 
 resource "azuredevops_servicehook_webhook_tfs" "example" {
-  project_id = azuredevops_project.example.id
-  url        = "https://example.com/webhook"
-  
+  project_id             = azuredevops_project.example.id
+  url                    = "https://example.com/webhook"
+  business_justification = "Record changes to the deployment branch for audit."
+
   git_push {
     branch        = "refs/heads/main"
     repository_id = azuredevops_git_repository.example.id
@@ -104,6 +105,8 @@ The following arguments are supported:
 * `url` - (Required) The URL to send HTTP POST to.
 
 ---
+
+* `business_justification` - (Optional) Reason for delivering events to this webhook, up to 1,024 characters. Omit to keep the current justification, including after import. Set `""` to clear it. This field is stored in plain text.
 
 * `accept_untrusted_certs` - (Optional) Accept untrusted SSL certificates. Defaults to `false`.
 
