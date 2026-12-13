@@ -40,6 +40,20 @@ resource "azuredevops_securityrole_assignment" "example" {
 }
 ```
 
+### Role scopes
+
+Use the identity storage GUID, including on import. The provider tracks direct assignments. An inherited role remaining after removal does not satisfy a direct assignment. Changing the scope replaces the assignment.
+
+| Object | Scope | Resource ID |
+| --- | --- | --- |
+| All project service connections | `distributedtask.project.serviceendpointrole` | Project GUID |
+| One service connection | `distributedtask.serviceendpointrole` | `PROJECT_GUID_ENDPOINT_GUID` |
+| One environment | `distributedtask.environmentreferencerole` | `PROJECT_GUID_ENVIRONMENT_NUMBER` |
+| One organization agent pool | `distributedtask.agentpoolrole` | Numeric pool ID |
+| Project queues | `distributedtask.agentqueuerole` | Project GUID for project-level defaults |
+
+For composite IDs, join the two components with one underscore. Choose a role offered by the service at that scope. For example, grant `Reader` for inspection or `User` for use where supported. The project connection scope also offers `Creator`. Organization-wide service connection grants are unverified and unsupported. Pipeline access uses `azuredevops_pipeline_authorization`. Use an ACL resource for individual permission bits only where a documented namespace and token exist.
+
 ## Argument Reference
 
 The following arguments are supported:

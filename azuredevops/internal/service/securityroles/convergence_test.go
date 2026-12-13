@@ -72,3 +72,36 @@ func TestAssignmentConfirmation(t *testing.T) {
 		})
 	}
 }
+
+func TestRoleScopeImportAndRemoval(t *testing.T) {
+	project := uuid.NewString()
+	for scope, resource := range map[string]string{
+		"distributedtask.project.serviceendpointrole": project,
+		"distributedtask.serviceendpointrole":         project + "_" + uuid.NewString(),
+		"distributedtask.environmentreferencerole":    project + "_8",
+		"distributedtask.agentpoolrole":               "7",
+		"distributedtask.agentqueuerole":              project + "_12",
+	} {
+		t.Run(scope, func(t *testing.T) {
+			api := azdosdkmocks.NewMockSecurityrolesClient(gomock.NewController(t))
+			c := &client.AggregatedClient{Ctx: t.Context(), SecurityRolesClient: api}
+			id := uuid.New()
+			r := ResourceSecurityRoleAssignment()
+			d := r.Data(nil)
+			d.SetId(scope + "/" + resource + "/" + id.String())
+			_, err := r.Importer.StateContext(t.Context(), d, c)
+			require.NoError(t, err)
+			get := &sdk.GetSecurityRoleAssignmentArgs{Scope: &scope, ResourceId: &resource, IdentityId: &id}
+			role := &sdk.SecurityRoleAssignment{Identity: &sdk.SecurityRoleIdentity{ID: converter.String(id.String())}, Role: &sdk.SecurityRoleDefinition{Scope: &scope, Name: converter.String("Reader")}, Access: converter.String("assigned")}
+			api.EXPECT().GetSecurityRoleAssignment(t.Context(), get).Return(role, nil).Times(2)
+			require.NoError(t, resourceSecurityRoleAssignmentRead(d, c))
+			require.Equal(t, "Reader", d.Get("role_name"))
+			api.EXPECT().DeleteSecurityRoleAssignment(t.Context(), &sdk.DeleteSecurityRoleAssignmentArgs{Scope: &scope, ResourceId: &resource, IdentityId: &id}).Return(nil)
+			require.NoError(t, resourceSecurityRoleAssignmentDelete(d, c))
+			role.Access = converter.String("inherited")
+			require.False(t, assignmentMatches(role, scope, "Reader", id))
+			require.NoError(t, resourceSecurityRoleAssignmentRead(d, c))
+			require.Empty(t, d.Id())
+		})
+	}
+}

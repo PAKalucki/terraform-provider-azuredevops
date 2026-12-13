@@ -129,6 +129,9 @@ func (client *ClientImpl) GetSecurityRoleAssignment(ctx context.Context, args *G
 	for _, assignment := range *assignments {
 		if assignment.Identity != nil && assignment.Identity.ID != nil && strings.EqualFold(*assignment.Identity.ID, args.IdentityId.String()) {
 			responseValue = assignment
+			if assignment.Access == nil || !strings.EqualFold(*assignment.Access, "inherited") {
+				break
+			}
 		}
 	}
 

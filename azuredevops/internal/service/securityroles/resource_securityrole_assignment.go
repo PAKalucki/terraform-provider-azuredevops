@@ -33,6 +33,7 @@ func ResourceSecurityRoleAssignment() *schema.Resource {
 		},
 		Schema: map[string]*schema.Schema{
 			"scope": {
+				ForceNew:     true,
 				Type:         schema.TypeString,
 				ValidateFunc: validation.StringIsNotEmpty,
 				Required:     true,
@@ -126,7 +127,7 @@ func resourceSecurityRoleAssignmentRead(d *schema.ResourceData, m interface{}) e
 		return fmt.Errorf("reading security role assignment: %+v", err)
 	}
 
-	if assignment == nil || (assignment.Identity == nil && assignment.Role == nil) {
+	if assignment == nil || inheritedAssignment(assignment) || (assignment.Identity == nil && assignment.Role == nil) {
 		d.SetId("")
 		return nil
 	}
@@ -135,7 +136,11 @@ func resourceSecurityRoleAssignmentRead(d *schema.ResourceData, m interface{}) e
 		assignment.Identity == nil || assignment.Identity.ID == nil {
 		return fmt.Errorf("incomplete security role assignment response")
 	}
-	d.Set("scope", *assignment.Role.Scope)
+	if !strings.EqualFold(*assignment.Identity.ID, identityId.String()) {
+		return fmt.Errorf("unexpected principal in security role assignment")
+	}
+	// A role definition can come from the parent scope. Keep the requested assignment scope.
+	d.Set("scope", scope)
 	d.Set("role_name", *assignment.Role.Name)
 	d.Set("identity_id", *assignment.Identity.ID)
 	d.Set("resource_id", resourceId)
@@ -166,7 +171,7 @@ func resourceSecurityRoleAssignmentDelete(d *schema.ResourceData, m interface{})
 }
 
 func assignmentMatches(assignment *securityroles.SecurityRoleAssignment, scope, roleName string, id uuid.UUID) bool {
-	return assignment != nil && assignment.Identity != nil && assignment.Identity.ID != nil &&
+	return assignment != nil && !inheritedAssignment(assignment) && assignment.Identity != nil && assignment.Identity.ID != nil &&
 		strings.EqualFold(*assignment.Identity.ID, id.String()) &&
 		assignment.Role != nil && assignment.Role.Name != nil && assignment.Role.Scope != nil &&
 		strings.EqualFold(*assignment.Role.Name, roleName) && strings.EqualFold(*assignment.Role.Scope, scope)
@@ -204,4 +209,8 @@ func importSecurityRoleAssignment(_ context.Context, d *schema.ResourceData, _ i
 	d.SetId(d.Id())
 
 	return []*schema.ResourceData{d}, nil
+}
+
+func inheritedAssignment(a *securityroles.SecurityRoleAssignment) bool {
+	return a.Access != nil && strings.EqualFold(*a.Access, "inherited")
 }
