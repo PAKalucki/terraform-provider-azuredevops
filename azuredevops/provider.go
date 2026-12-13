@@ -2,10 +2,13 @@ package azuredevops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
+	"os"
 
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/writeonly"
 
@@ -308,6 +311,7 @@ func Provider() *schema.Provider {
 				Description: "Path to a file containing a client secret for authenticating to  a service principal.",
 			},
 			"oidc_request_token": {
+				Sensitive:   true,
 				Type:        schema.TypeString,
 				Optional:    true,
 				DefaultFunc: schema.MultiEnvDefaultFunc([]string{"ARM_OIDC_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "SYSTEM_ACCESSTOKEN"}, nil),
@@ -375,88 +379,115 @@ func providerConfigure() schema.ConfigureContextFunc {
 		}
 
 		organizationUrl := d.Get("org_service_url").(string)
-		azdoClient, err := client.GetAzdoClient(authProvider, organizationUrl)
+		azdoClient, err := client.GetAzdoClient(ctx, authProvider, organizationUrl)
 		if err != nil {
-			return nil, diag.FromErr(clientErrorHandle(err, organizationUrl))
+			return nil, diag.FromErr(clientErrorHandle(err))
 		}
 
-		return azdoClient, diag.FromErr(err)
+		return azdoClient, nil
 	}
 }
 
-func clientErrorHandle(err error, orgUrl string) error {
-	switch err.(type) {
-	case azuredevops.WrappedError:
-		var wrapperError azuredevops.WrappedError
-		if errors.As(err, &wrapperError) {
-			if clientError := buildError(*wrapperError.StatusCode, orgUrl); clientError != nil {
-				return clientError
-			}
-		}
-
-	case *azuredevops.WrappedError:
-		var wrapperError *azuredevops.WrappedError
-		if errors.As(err, &wrapperError) {
-			if clientError := buildError(*wrapperError.StatusCode, orgUrl); clientError != nil {
-				return clientError
-			}
-		}
+func clientErrorHandle(err error) error {
+	var status *int
+	var value azuredevops.WrappedError
+	var pointer *azuredevops.WrappedError
+	var syntax *json.SyntaxError
+	var request *url.Error
+	switch {
+	case errors.As(err, &value):
+		status = value.StatusCode
+	case errors.As(err, &pointer) && pointer != nil:
+		status = pointer.StatusCode
+	case errors.As(err, &syntax):
+		return errors.New("Azure DevOps discovery expected JSON but received an invalid response. Check org_service_url and any proxy or sign-in redirects")
+	case errors.As(err, &request):
+		return fmt.Errorf("cannot reach Azure DevOps during discovery. Check org_service_url and network connectivity: %w", request.Err)
 	}
-	return err
-}
-
-func buildError(statusCode int, orgUrl string) error {
-	if statusCode == http.StatusNotFound {
-		return fmt.Errorf("Azure DevOps Organization: %s doesn't exist or can't be found. Make sure the URL is correct.", orgUrl)
-	} else if statusCode == http.StatusUnauthorized {
-		return fmt.Errorf("You are not authorized to access Azure DevOps Organization %s", orgUrl)
+	if status == nil {
+		return err
 	}
-	return nil
+	switch *status {
+	case http.StatusUnauthorized:
+		return errors.New("Azure DevOps discovery returned HTTP 401. Check the credentials and the identity's access to the organization")
+	case http.StatusForbidden:
+		return errors.New("Azure DevOps discovery returned HTTP 403. Check the identity's organization permissions and token scopes")
+	case http.StatusNotFound:
+		return errors.New("Azure DevOps discovery returned HTTP 404. Check the organization or collection URL in org_service_url")
+	default:
+		return fmt.Errorf("Azure DevOps discovery returned HTTP %d", *status)
+	}
 }
 
 func GetAuthProvider(ctx context.Context, d *schema.ResourceData) (azuredevops.AuthProvider, error) {
 	// Personal Access Token
-	if personal_access_token, ok := d.GetOk("personal_access_token"); ok {
-		return azuredevops.NewAuthProviderPAT(personal_access_token.(string)), nil
+	if token, ok := d.GetOk("personal_access_token"); ok {
+		return azuredevops.NewAuthProviderPAT(token.(string)), nil
 	}
 
+	opts, err := credentialOptions(d)
+	if err != nil {
+		return nil, err
+	}
+	cred, err := aztfauth.NewCredential(opts)
+	if err != nil {
+		return nil, fmt.Errorf("cannot configure Azure credentials. Check the selected authentication method, client ID and tenant ID: %w", err)
+	}
+
+	if opts.UseAzureCLI && !opts.UseClientSecret && !opts.UseClientCert && !opts.UseMSI {
+		return &cliAuth{credential: cred, gate: make(chan struct{}, 1)}, nil
+	}
+	return azuredevops.NewAuthProviderAAD(cred, policy.TokenRequestOptions{Scopes: []string{devOpsScope}}), nil
+}
+
+func credentialOptions(d *schema.ResourceData) (aztfauth.Option, error) {
 	// AAD Authentication
 	var auxTenants []string
 	for _, tid := range d.Get("auxiliary_tenant_ids").([]any) {
 		auxTenants = append(auxTenants, tid.(string))
 	}
 
-	cred, err := aztfauth.NewCredential(aztfauth.Option{
+	opts := aztfauth.Option{
 		Logger:                     log.New(log.Default().Writer(), "[DEBUG] ", log.LstdFlags|log.Lmsgprefix),
 		TenantId:                   d.Get("tenant_id").(string),
 		ClientId:                   d.Get("client_id").(string),
 		ClientIdFile:               d.Get("client_id_file_path").(string),
-		UseClientSecret:            true,
 		ClientSecret:               d.Get("client_secret").(string),
 		ClientSecretFile:           d.Get("client_secret_path").(string),
-		UseClientCert:              true,
 		ClientCertBase64:           d.Get("client_certificate").(string),
 		ClientCertPfxFile:          d.Get("client_certificate_path").(string),
 		ClientCertPassword:         []byte(d.Get("client_certificate_password").(string)),
-		UseOIDCToken:               d.Get("use_oidc").(bool),
 		OIDCToken:                  d.Get("oidc_token").(string),
-		UseOIDCTokenFile:           d.Get("use_oidc").(bool),
 		OIDCTokenFile:              d.Get("oidc_token_file_path").(string),
-		UseOIDCTokenRequest:        d.Get("use_oidc").(bool),
 		OIDCRequestToken:           d.Get("oidc_request_token").(string),
 		OIDCRequestURL:             d.Get("oidc_request_url").(string),
 		ADOServiceConnectionId:     d.Get("oidc_azure_service_connection_id").(string),
-		UseMSI:                     d.Get("use_msi").(bool),
-		UseAzureCLI:                d.Get("use_cli").(bool),
 		AdditionallyAllowedTenants: auxTenants,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to new credential")
 	}
 
-	AzureDevOpsAppDefaultScope := "499b84ac-1321-427f-aa17-267ca6975798/.default"
-	ap := azuredevops.NewAuthProviderAAD(cred, policy.TokenRequestOptions{
-		Scopes: []string{AzureDevOpsAppDefaultScope},
-	})
-	return ap, nil
+	if !d.Get("use_oidc").(bool) {
+		opts.UseClientSecret = opts.ClientSecret != "" || opts.ClientSecretFile != ""
+		opts.UseClientCert = opts.ClientCertBase64 != "" || opts.ClientCertPfxFile != ""
+		opts.UseMSI = d.Get("use_msi").(bool)
+		opts.UseAzureCLI = d.Get("use_cli").(bool)
+		return opts, nil
+	}
+
+	// Select one assertion source. An unavailable OIDC credential must never
+	// run the configuration under an unrelated CLI or managed identity.
+	switch {
+	case opts.OIDCToken != "":
+		opts.UseOIDCToken = true
+	case opts.OIDCTokenFile != "":
+		opts.UseOIDCTokenFile = true
+	case opts.OIDCRequestToken != "" && (opts.OIDCRequestURL != "" || opts.ADOServiceConnectionId != ""):
+		opts.UseOIDCTokenRequest = true
+	default:
+		opts.OIDCToken = os.Getenv("TFC_WORKLOAD_IDENTITY_TOKEN")
+		if opts.OIDCToken == "" {
+			return aztfauth.Option{}, errors.New("use_oidc requires an OIDC token, token file, complete token request or TFC_WORKLOAD_IDENTITY_TOKEN")
+		}
+		opts.UseOIDCToken = true
+	}
+	return opts, nil
 }

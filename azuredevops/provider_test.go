@@ -237,7 +237,7 @@ func TestProvider_SchemaIsValid(t *testing.T) {
 		{"client_certificate_password", false, true},
 		{"client_secret", false, true},
 		{"client_secret_path", false, false},
-		{"oidc_request_token", false, false},
+		{"oidc_request_token", false, true},
 		{"oidc_request_url", false, false},
 		{"oidc_token", false, true},
 		{"oidc_token_file_path", false, false},

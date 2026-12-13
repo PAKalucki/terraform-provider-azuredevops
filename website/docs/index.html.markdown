@@ -11,7 +11,7 @@ The Azure DevOps provider can be used to configure Azure DevOps project in [Micr
 
 Use the navigation to the left to read about the available resources.
 
-Interested in the provider's latest features, or want to make sure you're up to date? Check out the [changelog](https://github.com/PAKalucki/terraform-provider-azuredevops/blob/master/CHANGELOG.md) for version information and release notes.
+Interested in the provider's latest features, or want to make sure you're up to date? Check out the [changelog](https://github.com/PAKalucki/terraform-provider-azuredevops/blob/main/CHANGELOG.md) for version information and release notes.
 
 ## Example Usage
 
@@ -35,20 +35,16 @@ resource "azuredevops_project" "project" {
 
 Authentication may be accomplished using an [Azure AD service principal](https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/service-principal-managed-identity) if your organization is connected to Entra ID, or by a [personal access token](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate).
 
-The provider will use the first available authentication method that is available. They are discovered in the following order:
+A configured personal access token takes precedence. With `use_oidc = true`, the provider selects one OIDC source in this order.
 
-* Personal Access Token
-* With `use_oidc = true`
-  * OIDC Token
-  * OIDC Token File Path
-  * OIDC Token Request URL
-  * TFC Cloud Workload Identity Token
-* Client Certificate Path
-* Client Certificate
-* Client Secret Path
-* Client Secret
-* With `use_msi = true`
-  * Managed Service Identity
+1. The explicit OIDC token or `ARM_OIDC_TOKEN`.
+2. The token file.
+3. A token request for GitHub Actions or Azure Pipelines.
+4. The default `TFC_WORKLOAD_IDENTITY_TOKEN` provided by HCP Terraform.
+
+If OIDC configuration or token acquisition fails, the provider stops. This prevents a run from silently using another identity.
+
+With OIDC disabled, the credential chain considers client secret, client certificate, managed identity (when enabled) and Azure CLI (enabled by default). For CLI-only authentication the provider reuses a token in memory for the configured provider instance. It requests a fresh token within two minutes of expiration or at an earlier refresh time. Each CLI request has a 30-second limit and respects earlier cancellation.
 
 The OIDC service principal authentication methods allow for secure passwordless authentication from [Terraform Cloud](https://developer.hashicorp.com/terraform/cloud-docs/workspaces/dynamic-provider-credentials) & [GitHub Actions](https://docs.github.com/en/actions/deployment/security-hardening-your-deployments/about-security-hardening-with-openid-connect).
 
@@ -98,9 +94,9 @@ by `client_certificate_path` or `client_certificate`. It can also be sourced
 from the `ARM_CLIENT_CERTIFICATE_PASSWORD` environment variable.
 
 - `oidc_token` - An OIDC token to authenticate to a service principal.
-It can also be sourced from the `ARM_OIDC_TOKEN` environment variable.
+It can also be sourced from `ARM_OIDC_TOKEN`. HCP Terraform runs can use the default workload identity token as described above.
 
-- `oidc_token_file_path` - The path to a file containing nn OIDC token to authenticate to a service principal.
+- `oidc_token_file_path` - The path to a file containing an OIDC token to authenticate to a service principal.
 It can also be sourced from the `AZDO_TOKEN_PATH`, or `AZURE_FEDERATED_TOKEN_FILE` environment variable.
 
 - `oidc_request_token` - The bearer token for the request to the OIDC provider. For use when authenticating as a Service Principal using OpenID Connect.

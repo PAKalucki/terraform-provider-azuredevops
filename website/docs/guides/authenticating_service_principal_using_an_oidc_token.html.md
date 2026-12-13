@@ -43,6 +43,12 @@ For the different OIDC token flows, different configurations are needed:
         - `oidc_request_token`: Not necessary as it can be sourced from `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, which is populated by Github Action. 
         - `oidc_request_url`: Not necessary as it can be sourced from `ACTIONS_ID_TOKEN_REQUEST_URL`, which is populated by Github Action.
 
+## HCP Terraform
+
+For [manually generated workload identity tokens](https://developer.hashicorp.com/terraform/cloud-docs/dynamic-provider-credentials/manual-generation), set `TFC_WORKLOAD_IDENTITY_AUDIENCE` on the workspace to the audience trusted by the federated credential. Configure `tenant_id`, `client_id` and `use_oidc = true`. Leave the PAT and other OIDC sources unset. The provider reads the default `TFC_WORKLOAD_IDENTITY_TOKEN` from the run environment. Keep the token out of configuration and outputs.
+
+For [Azure dynamic credentials](https://developer.hashicorp.com/terraform/cloud-docs/dynamic-provider-credentials/azure-configuration), use the supplied `client_id_file_path` and `oidc_token_file_path` for the intended identity. The token file takes precedence over the default HCP Terraform token.
+
 ## Examples
 
 ### Plain OIDC token
