@@ -11,6 +11,25 @@ Manages a Azure Container Registry service endpoint within Azure DevOps.
 
 ## Example Usage
 
+### Use the pipeline agent's managed identity
+
+Use an Azure-hosted self-managed agent with a managed identity that already has permission to pull or push the required images. Grant the pipeline access to this service connection. Terraform records the registry and tenant on the connection. It does not create an identity, registry, federated credential or role assignment. The provider's own login is independent of the agent's identity.
+
+```hcl
+resource "azuredevops_serviceendpoint_azurecr" "agent" {
+  project_id                             = var.project_id
+  service_endpoint_name                  = "Agent registry"
+  service_endpoint_authentication_scheme = "ManagedServiceIdentity"
+  azurecr_spn_tenantid                   = var.tenant_id
+  azurecr_subscription_id                = var.subscription_id
+  azurecr_subscription_name              = "Example"
+  resource_group                         = "rg-images"
+  azurecr_name                           = "exampleimages"
+}
+```
+
+Omit the `credentials` block. The agent acquires the identity at runtime. See [Microsoft's registry connection parameters](https://learn.microsoft.com/en-us/azure/devops/pipelines/library/service-endpoints?view=azure-devops#docker-registry-service-connection).
+
 ### Authorize with Service Principal
 ```hcl
 resource "azuredevops_project" "example" {
@@ -96,7 +115,7 @@ The following arguments are supported:
 
 Azure DevOps handles automatic credential creation and Azure role assignment. If it reports a cached refresh token error, verify the identity can sign in to the target tenant. For `Microsoft.Authorization/roleAssignments/write` failures, check that identity's access at the registry scope. The provider sends the registry URL and cloud metadata. Token exchange also depends on the Azure DevOps service and the pipeline task supporting the selected cloud.
 
-* `service_endpoint_authentication_scheme` - (Optional) Specifies the type of azurerm endpoint, either `WorkloadIdentityFederation`, `ManagedServiceIdentity` or `ServicePrincipal`. Defaults to `ServicePrincipal` for backwards compatibility. `ManagedServiceIdentity` has not yet been implemented for this resource.
+* `service_endpoint_authentication_scheme` - (Optional) Specifies the registry authentication scheme, either `WorkloadIdentityFederation`, `ManagedServiceIdentity` or `ServicePrincipal`. Defaults to `ServicePrincipal` for backwards compatibility. Changing the scheme replaces the connection. `ManagedServiceIdentity` requires `resource_group` and conflicts with `credentials`.
 
 * `azurecr_name` - (Required) The Azure container registry name.
 

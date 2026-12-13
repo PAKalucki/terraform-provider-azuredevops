@@ -1,6 +1,7 @@
 package serviceendpoint
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"strings"
@@ -35,6 +36,17 @@ func ResourceServiceEndpointAzureCR() *schema.Resource {
 			Read:   schema.DefaultTimeout(1 * time.Minute),
 			Update: schema.DefaultTimeout(2 * time.Minute),
 			Delete: schema.DefaultTimeout(2 * time.Minute),
+		},
+		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+			if d.Get("service_endpoint_authentication_scheme") == string(ManagedServiceIdentity) {
+				if _, ok := d.GetOk("credentials"); ok {
+					return fmt.Errorf("credentials cannot be configured with ManagedServiceIdentity")
+				}
+				if d.NewValueKnown("resource_group") && strings.TrimSpace(d.Get("resource_group").(string)) == "" {
+					return fmt.Errorf("resource_group is required for ManagedServiceIdentity")
+				}
+			}
+			return nil
 		},
 		Importer: tfhelper.ImportProjectQualifiedResourceUUID(),
 		Schema:   baseSchema(),
@@ -199,6 +211,11 @@ func resourceServiceEndpointAzureCRRead(d *schema.ResourceData, m interface{}) e
 	if err = checkServiceConnection(serviceEndpoint); err != nil {
 		return err
 	}
+	if *auth.Scheme == string(ManagedServiceIdentity) {
+		if err := validateManagedAzureCR(serviceEndpoint); err != nil {
+			return err
+		}
+	}
 	flattenServiceEndpointAzureCR(d, serviceEndpoint)
 	return nil
 }
@@ -294,7 +311,29 @@ func expandServiceEndpointAzureCR(d *schema.ResourceData) (*serviceendpoint.Serv
 			"azureSpnRoleAssignmentId": d.Get("az_spn_role_assignment_id").(string),
 		}
 	case ManagedServiceIdentity:
-		return nil, fmt.Errorf("ManagedServiceIdentity AuthenticationScheme is not supported yet")
+		if hasCredentials {
+			return nil, fmt.Errorf("credentials cannot be configured with ManagedServiceIdentity")
+		}
+		if strings.TrimSpace(d.Get("resource_group").(string)) == "" {
+			return nil, fmt.Errorf("resource_group is required for ManagedServiceIdentity")
+		}
+		// The pipeline agent provides the identity. Never request automatic
+		// creation of a service principal or role assignment.
+		serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
+			Scheme: converter.String(string(ManagedServiceIdentity)),
+			Parameters: &map[string]string{
+				"tenantid":    d.Get("azurecr_spn_tenantid").(string),
+				"loginServer": loginServer,
+				"scope":       scope,
+			},
+		}
+		serviceEndpoint.Data = &map[string]string{
+			"registryId":       scope,
+			"registrytype":     "ACR",
+			"subscriptionId":   subscriptionID.(string),
+			"subscriptionName": d.Get("azurecr_subscription_name").(string),
+			"creationMode":     string(Manual),
+		}
 	case WorkloadIdentityFederation:
 		if serviceEndpointCreationMode == Automatic {
 			serviceEndpoint.Authorization = &serviceendpoint.EndpointAuthorization{
@@ -350,6 +389,37 @@ func expandServiceEndpointAzureCR(d *schema.ResourceData) (*serviceendpoint.Serv
 	return serviceEndpoint, nil
 }
 
+// The descriptor uses tenantid, but some saved endpoints use tenantId.
+func azureCRTenant(ep *serviceendpoint.ServiceEndpoint) string {
+	params := *ep.Authorization.Parameters
+	if tenant := params["tenantid"]; tenant != "" {
+		return tenant
+	}
+	return params["tenantId"]
+}
+
+func azureCRScope(ep *serviceendpoint.ServiceEndpoint) string {
+	if scope := (*ep.Authorization.Parameters)["scope"]; scope != "" {
+		return scope
+	}
+	return (*ep.Data)["registryId"]
+}
+
+func validateManagedAzureCR(ep *serviceendpoint.ServiceEndpoint) error {
+	data := *ep.Data
+	if !strings.EqualFold(*ep.Type, "dockerregistry") || !strings.EqualFold(data["registrytype"], "ACR") ||
+		azureCRTenant(ep) == "" || data["subscriptionId"] == "" || data["subscriptionName"] == "" {
+		return fmt.Errorf("incomplete managed identity Azure Container Registry endpoint")
+	}
+	parts := strings.Split(azureCRScope(ep), "/")
+	if len(parts) != 9 || parts[0] != "" || !strings.EqualFold(parts[1], "subscriptions") ||
+		!strings.EqualFold(parts[2], data["subscriptionId"]) || !strings.EqualFold(parts[3], "resourceGroups") ||
+		parts[4] == "" || !strings.EqualFold(strings.Join(parts[5:8], "/"), "providers/Microsoft.ContainerRegistry/registries") || parts[8] == "" {
+		return fmt.Errorf("invalid managed identity Azure Container Registry scope")
+	}
+	return nil
+}
+
 func azureCREnvironment(endpoint *serviceendpoint.ServiceEndpoint) string {
 	if name := (*endpoint.Data)["environment"]; name != "" {
 		return name
@@ -380,19 +450,30 @@ func flattenServiceEndpointAzureCR(d *schema.ResourceData, serviceEndpoint *serv
 	}
 
 	d.Set("service_endpoint_authentication_scheme", string(serviceEndPointType))
+	if serviceEndPointType == ManagedServiceIdentity {
+		// Imported manual MSI endpoints have no credentials block.
+		d.Set("credentials", nil)
+		for _, key := range []string{"workload_identity_federation_issuer", "workload_identity_federation_subject", "service_principal_id", "app_object_id", "spn_object_id", "az_spn_role_permissions", "az_spn_role_assignment_id"} {
+			d.Set(key, "")
+		}
+	}
 
 	if serviceEndpoint.Authorization != nil && serviceEndpoint.Authorization.Parameters != nil {
-		d.Set("azurecr_spn_tenantid", (*serviceEndpoint.Authorization.Parameters)["tenantId"])
-		d.Set("service_principal_id", (*serviceEndpoint.Authorization.Parameters)["serviceprincipalid"])
+		d.Set("azurecr_spn_tenantid", azureCRTenant(serviceEndpoint))
 
-		if scope, ok := (*serviceEndpoint.Authorization.Parameters)["scope"]; ok {
-			s := strings.Split(scope, "/")
+		if s := strings.Split(azureCRScope(serviceEndpoint), "/"); len(s) >= 9 {
 			d.Set("resource_group", s[4])
 			d.Set("azurecr_name", s[8])
 		}
 	}
 
 	if serviceEndpoint.Data != nil {
+		d.Set("azurecr_subscription_id", (*serviceEndpoint.Data)["subscriptionId"])
+		d.Set("azurecr_subscription_name", (*serviceEndpoint.Data)["subscriptionName"])
+		if serviceEndPointType == ManagedServiceIdentity {
+			return
+		}
+		d.Set("service_principal_id", (*serviceEndpoint.Authorization.Parameters)["serviceprincipalid"])
 		if (*serviceEndpoint.Data)["creationMode"] == "Manual" {
 			if _, ok := d.GetOk("credentials"); !ok {
 				credentials := make(map[string]interface{})
@@ -401,20 +482,6 @@ func flattenServiceEndpointAzureCR(d *schema.ResourceData, serviceEndpoint *serv
 					credentials["serviceprincipalkey"] = d.Get("credentials.0.serviceprincipalkey").(string)
 				}
 				d.Set("credentials", []interface{}{credentials})
-			}
-		}
-
-		if serviceEndPointType == WorkloadIdentityFederation {
-			if serviceEndpoint.Data != nil {
-				d.Set("azurecr_subscription_id", (*serviceEndpoint.Data)["subscriptionId"])
-				d.Set("azurecr_subscription_name", (*serviceEndpoint.Data)["subscriptionName"])
-			}
-		}
-
-		if serviceEndPointType == ServicePrincipal {
-			if serviceEndpoint.Data != nil {
-				d.Set("azurecr_subscription_id", (*serviceEndpoint.Data)["subscriptionId"])
-				d.Set("azurecr_subscription_name", (*serviceEndpoint.Data)["subscriptionName"])
 			}
 		}
 

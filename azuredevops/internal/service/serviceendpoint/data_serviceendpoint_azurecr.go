@@ -87,19 +87,32 @@ func dataSourceServiceEndpointAzureCRRead(d *schema.ResourceData, m interface{})
 		if serviceEndpoint.Authorization == nil || serviceEndpoint.Authorization.Parameters == nil {
 			return fmt.Errorf("missing Azure Container Registry service connection authorization")
 		}
+		scheme := serviceEndpoint.Authorization.Scheme
+		managed := scheme != nil && *scheme == string(ManagedServiceIdentity)
+		if managed {
+			if err := validateManagedAzureCR(serviceEndpoint); err != nil {
+				return err
+			}
+		}
 		doBaseFlattening(d, serviceEndpoint)
 		d.Set("environment", azureCREnvironment(serviceEndpoint))
-		d.Set("azurecr_spn_tenantid", (*serviceEndpoint.Authorization.Parameters)["tenantId"])
+		d.Set("azurecr_spn_tenantid", azureCRTenant(serviceEndpoint))
 		d.Set("azurecr_subscription_id", (*serviceEndpoint.Data)["subscriptionId"])
 		d.Set("azurecr_subscription_name", (*serviceEndpoint.Data)["subscriptionName"])
 
-		d.Set("app_object_id", (*serviceEndpoint.Data)["appObjectId"])
-		d.Set("spn_object_id", (*serviceEndpoint.Data)["spnObjectId"])
-		d.Set("az_spn_role_permissions", (*serviceEndpoint.Data)["azureSpnPermissions"])
-		d.Set("az_spn_role_assignment_id", (*serviceEndpoint.Data)["azureSpnRoleAssignmentId"])
-		d.Set("service_principal_id", (*serviceEndpoint.Authorization.Parameters)["serviceprincipalid"])
+		if managed {
+			for _, key := range []string{"service_principal_id", "app_object_id", "spn_object_id", "az_spn_role_permissions", "az_spn_role_assignment_id"} {
+				d.Set(key, "")
+			}
+		} else {
+			d.Set("app_object_id", (*serviceEndpoint.Data)["appObjectId"])
+			d.Set("spn_object_id", (*serviceEndpoint.Data)["spnObjectId"])
+			d.Set("az_spn_role_permissions", (*serviceEndpoint.Data)["azureSpnPermissions"])
+			d.Set("az_spn_role_assignment_id", (*serviceEndpoint.Data)["azureSpnRoleAssignmentId"])
+			d.Set("service_principal_id", (*serviceEndpoint.Authorization.Parameters)["serviceprincipalid"])
+		}
 
-		scope := (*serviceEndpoint.Authorization.Parameters)["scope"]
+		scope := azureCRScope(serviceEndpoint)
 		s := strings.Split(scope, "/")
 		if len(s) < 9 {
 			return fmt.Errorf("invalid Azure Container Registry service connection scope")

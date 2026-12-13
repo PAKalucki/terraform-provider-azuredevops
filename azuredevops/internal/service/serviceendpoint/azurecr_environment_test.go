@@ -21,7 +21,7 @@ func TestAzureCRCloud(t *testing.T) {
 		{"AzureChinaCloud", "testacr.azurecr.cn", "https://login.chinacloudapi.cn/"},
 		{"AzureUSGovernment", "testacr.azurecr.us", "https://login.microsoftonline.us/"},
 	} {
-		for _, scheme := range []string{"ServicePrincipal", "WorkloadIdentityFederation"} {
+		for _, scheme := range []string{"ServicePrincipal", "WorkloadIdentityFederation", "ManagedServiceIdentity"} {
 			t.Run(tc.cloud+scheme, func(t *testing.T) {
 				r := ResourceServiceEndpointAzureCR()
 				config := map[string]interface{}{
