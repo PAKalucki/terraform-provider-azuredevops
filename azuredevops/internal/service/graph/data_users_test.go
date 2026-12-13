@@ -225,6 +225,7 @@ func TestDataSourceUser_Read_TestFilterByPricipalName(t *testing.T) {
 
 	resourceData := schema.TestResourceDataRaw(t, DataUsers().Schema, nil)
 	resourceData.Set("principal_name", "DesireeMCollins@jourrapide.com")
+	graphClient.EXPECT().QuerySubjects(clients.Ctx, gomock.Any()).Return(&[]graph.GraphSubject{}, nil)
 	diags := dataUsersReadContext(clients.Ctx, resourceData, clients)
 	require.False(t, diags.HasError(), "%v", diags)
 	users, ok := resourceData.GetOk("users")
@@ -323,7 +324,7 @@ func TestDataSourceUser_Read_TestFilterByOriginId(t *testing.T) {
 			Links: "",
 			Value: &id,
 		}, nil).
-		Times(3)
+		Times(2)
 
 	resourceData := schema.TestResourceDataRaw(t, DataUsers().Schema, nil)
 	resourceData.Set("origin_id", "8c840d92-f19e-4dfe-8eab-5a1fd67a3a77")
@@ -379,7 +380,7 @@ func TestDataSourceUser_Read_TestFilterByOriginOriginId(t *testing.T) {
 			Links: "",
 			Value: &id,
 		}, nil).
-		Times(2)
+		Times(1)
 
 	resourceData := schema.TestResourceDataRaw(t, DataUsers().Schema, nil)
 	resourceData.Set("origin", "aad")

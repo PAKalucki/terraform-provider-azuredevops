@@ -14,7 +14,6 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/tfhelper"
-	"github.com/ahmetb/go-linq"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -114,43 +113,45 @@ func dataUsersReadContext(ctx context.Context, d *schema.ResourceData, m interfa
 	clients := m.(*client.AggregatedClient)
 	users := make([]interface{}, 0)
 	subjectTypes := []string{}
-
-	linq.From(d.Get("subject_types").(*schema.Set).List()).
-		SelectT(func(x interface{}) string {
-			return x.(string)
-		}).
-		ToSlice(&subjectTypes)
+	for _, subjectType := range d.Get("subject_types").(*schema.Set).List() {
+		subjectTypes = append(subjectTypes, subjectType.(string))
+	}
 	principalName := d.Get("principal_name").(string)
 	origin := d.Get("origin").(string)
 	originID := d.Get("origin_id").(string)
 
-	var currentToken string
-	for hasMore := true; hasMore; {
-		newUsers, latestToken, err := getUsersWithContinuationToken(ctx, clients, &subjectTypes, currentToken)
-		currentToken = latestToken
-		hasMore = currentToken != ""
-		if err != nil {
-			return diag.FromErr(err)
+	// Subject queries cannot express the list endpoint's subject-type
+	// filters. Keep those, origin queries and unfiltered reads paginated.
+	var exact *graph.GraphUser
+	if principalName != "" && len(subjectTypes) == 0 && origin == "" && originID == "" {
+		exact = exactPrincipal(ctx, clients.GraphClient, principalName)
+	}
+	if exact != nil {
+		users = append(users, flattenUser(exact))
+	} else {
+		var currentToken string
+		for {
+			if err := ctx.Err(); err != nil {
+				return diag.FromErr(err)
+			}
+			page, next, err := getUsersWithContinuationToken(ctx, clients, &subjectTypes, currentToken)
+			if err != nil {
+				return diag.FromErr(err)
+			}
+			for i := range page {
+				user := &page[i]
+				if matchesUserField(principalName, user.PrincipalName) && matchesUserField(origin, user.Origin) && matchesUserField(originID, user.OriginId) {
+					users = append(users, flattenUser(user))
+				}
+			}
+			if next == "" {
+				break
+			}
+			if currentToken == next {
+				return diag.Errorf("listing users returned a repeated continuation token")
+			}
+			currentToken = next
 		}
-
-		linq.From(newUsers).
-			WhereT(func(x interface{}) bool {
-				usr := x.(graph.GraphUser)
-				b := true
-				if principalName != "" {
-					b = usr.PrincipalName != nil && strings.EqualFold(*usr.PrincipalName, principalName)
-				}
-				if b && origin != "" {
-					b = usr.Origin != nil && strings.EqualFold(*usr.Origin, origin)
-				}
-				if b && originID != "" {
-					b = usr.OriginId != nil && strings.EqualFold(*usr.OriginId, originID)
-				}
-				return b
-			}).
-			ToSlice(&newUsers)
-		fusers := flattenUsers(&newUsers)
-		users = append(users, fusers...)
 	}
 
 	features := d.Get("features").(*schema.Set)
@@ -192,19 +193,40 @@ func dataUsersReadContext(ctx context.Context, d *schema.ResourceData, m interfa
 	return diags
 }
 
-func getUserHash(v interface{}) int {
-	return tfhelper.HashString(v.(map[string]interface{})["descriptor"].(string))
+func matchesUserField(filter string, value *string) bool {
+	return filter == "" || value != nil && strings.EqualFold(*value, filter)
 }
 
-func flattenUsers(input *[]graph.GraphUser) []interface{} {
-	if input == nil {
-		return []interface{}{}
+// QuerySubjects is a capped prefix search. The SDK's GraphSubject omits
+// principalName, so verify a single candidate against the user endpoint.
+// Keep ListUsers authoritative for ambiguous, missing or incomplete results.
+func exactPrincipal(ctx context.Context, api graph.Client, name string) *graph.GraphUser {
+	if !strings.Contains(name, "@") || strings.Contains(strings.ToLower(name), "#ext#") {
+		return nil
 	}
-	results := make([]interface{}, len(*input))
-	for i, element := range *input {
-		results[i] = flattenUser(&element)
+	candidates, err := api.QuerySubjects(ctx, graph.QuerySubjectsArgs{SubjectQuery: &graph.GraphSubjectQuery{
+		Query: &name, SubjectKind: &[]string{"User"},
+	}})
+	if err != nil || candidates == nil || len(*candidates) != 1 {
+		return nil
 	}
-	return results
+	candidate := (*candidates)[0]
+	if candidate.Descriptor == nil || !strings.HasPrefix(*candidate.Descriptor, "aad.") ||
+		!matchesUserField("user", candidate.SubjectKind) || !matchesUserField("aad", candidate.Origin) {
+		return nil
+	}
+	user, err := api.GetUser(ctx, graph.GetUserArgs{UserDescriptor: candidate.Descriptor})
+	if err != nil || user == nil || user.Descriptor == nil || *user.Descriptor != *candidate.Descriptor ||
+		!matchesUserField(name, user.PrincipalName) || !matchesUserField("aad", user.Origin) ||
+		!matchesUserField("user", user.SubjectKind) || !matchesUserField("member", user.MetaType) ||
+		converter.ToBool(user.IsDeletedInOrigin, false) {
+		return nil
+	}
+	return user
+}
+
+func getUserHash(v interface{}) int {
+	return tfhelper.HashString(v.(map[string]interface{})["descriptor"].(string))
 }
 
 func flattenUser(user *graph.GraphUser) map[string]interface{} {
@@ -244,6 +266,9 @@ func getUsersWithContinuationToken(ctx context.Context, clients *client.Aggregat
 		return nil, "", fmt.Errorf("Listing users: %q", err)
 	}
 
+	if response == nil || response.GraphUsers == nil {
+		return nil, "", fmt.Errorf("listing users returned an incomplete response")
+	}
 	continuationToken = ""
 	if response.ContinuationToken != nil && len(*response.ContinuationToken) > 0 {
 		continuationToken = (*response.ContinuationToken)[0]

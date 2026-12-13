@@ -2,41 +2,40 @@
 layout: "azuredevops"
 page_title: "AzureDevops: azuredevops_users"
 description: |-
-  Use this data source to access information about an existing users within Azure DevOps.
+  Look up users in the Azure DevOps organization.
 ---
 
 # Data Source: azuredevops_users
 
-Use this data source to access information about an existing users within Azure DevOps.
+Look up users in the Azure DevOps organization.
 
-~> **NOTE:** This resource will try to get all the users within the organization which may result in poor performance. `azuredevops_identity_user`, `azuredevops_user` can be used to replace this resource.
-
+With just `principal_name`, the provider tries a [Graph subject query](https://learn.microsoft.com/en-us/rest/api/azure/devops/graph/subject-query/query?view=azure-devops-rest-7.1) for a user principal name. It accepts a single Microsoft Entra member only after checking the returned descriptor and exact principal name, ignoring case. Guests, ambiguous or incomplete results, failed queries, additional filters and unfiltered reads use the paginated user list. Listing can be slow in large organizations.
 
 ## Example Usage
 
 ```hcl
-# Load single user by using it's principal name
+# Look up a user by principal name
 data "azuredevops_users" "example" {
   principal_name = "contoso-user@contoso.onmicrosoft.com"
 }
 
-# Load all users know inside an organization
+# Load all users in the organization
 data "azuredevops_users" "example-all-users" {
 }
 
-# Load all users know inside an organization with concurrent processing
-data "azuredevops_users" "example-all-users" {
+# Load all users in the organization with concurrent processing
+data "azuredevops_users" "example-concurrent" {
   features {
     concurrent_workers = 10
   }
 }
 
-# Load all users know inside an organization originating from a specific source (origin)
+# Load all users in the organization originating from a specific source (origin)
 data "azuredevops_users" "example-all-from-origin" {
   origin = "aad"
 }
 
-# Load all users know inside an organization filtered by their subject types
+# Load all users in the organization filtered by their subject types
 data "azuredevops_users" "example-all-from-subject_types" {
   subject_types = ["aad", "msa"]
 }
