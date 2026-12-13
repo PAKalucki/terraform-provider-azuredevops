@@ -33,7 +33,12 @@ Specify either `principal_name` alone or both `origin_id` and `origin`. For a Mi
 
 The Azure DevOps caller must be able to read and manage user entitlements. A failed authorization check during refresh returns an error and keeps the entitlement in state. If the caller is a service principal, check its own permissions to invite external users. For error 5102, verify guest provisioning and invitation permissions. For error 5107, verify that the user still exists in the connected directory and the principal name is current.
 
+Review effective access after import and before applying a license change. Refresh reports the source returned by Azure DevOps. An access level update fails closed when the user is disabled, inherits the license through a group rule, has GitHub licensing, or would move away from Visual Studio (MSDN). This prevents automatic entitlement recognition from silently triggering a replacement account license. Resolve those changes in Azure DevOps before reconciling Terraform. Deleting the resource still removes the user entitlement.
+
 ## Attributes Reference
+
+- `status` shows the reported account status, including `disabled`.
+- `assignment_source` shows the reported license assignment source, including `groupRule`.
 
 The following attributes are exported:
 

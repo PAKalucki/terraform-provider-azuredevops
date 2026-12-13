@@ -111,6 +111,8 @@ func ResourceUserEntitlement() *schema.Resource {
 				}, true),
 				DiffSuppressFunc: suppress.CaseDifference,
 			},
+			"status":            {Type: schema.TypeString, Computed: true},
+			"assignment_source": {Type: schema.TypeString, Computed: true},
 			"descriptor": {
 				Type:     schema.TypeString,
 				Computed: true,
@@ -164,7 +166,7 @@ func resourceUserEntitlementRead(d *schema.ResourceData, m interface{}) error {
 	}
 	user := userEntitlement.User
 	if user == nil || user.Descriptor == nil || user.Origin == nil || user.PrincipalName == nil ||
-		level.AccountLicenseType == nil || level.LicensingSource == nil {
+		level.LicensingSource == nil || (level.AccountLicenseType == nil && !strings.EqualFold(string(*level.LicensingSource), "github") && *level.LicensingSource != licensing.LicensingSourceValues.Msdn) {
 		return fmt.Errorf("reading user entitlement %s: incomplete user or license information", userEntitlementID)
 	}
 
@@ -173,6 +175,11 @@ func resourceUserEntitlementRead(d *schema.ResourceData, m interface{}) error {
 }
 
 func resourceUserEntitlementUpdate(d *schema.ResourceData, m interface{}) error {
+	oldSource, _ := d.GetChange("licensing_source")
+	if strings.EqualFold(d.Get("status").(string), "disabled") || strings.EqualFold(d.Get("assignment_source").(string), "groupRule") || strings.EqualFold(fmt.Sprint(oldSource), "github") ||
+		(strings.EqualFold(fmt.Sprint(oldSource), "msdn") && !strings.EqualFold(d.Get("licensing_source").(string), "msdn")) {
+		return fmt.Errorf("refusing to replace disabled, inherited or externally licensed user access, review the effective entitlement in Azure DevOps")
+	}
 	userEntitlementID := d.Id()
 	id, err := uuid.Parse(userEntitlementID)
 	if err != nil {
@@ -275,13 +282,19 @@ func expandUserEntitlement(d *schema.ResourceData) (*memberentitlementmanagement
 }
 
 func flattenUserEntitlement(d *schema.ResourceData, userEntitlement *memberentitlementmanagement.UserEntitlement) {
+	d.Set("status", userEntitlement.AccessLevel.Status)
+	d.Set("assignment_source", userEntitlement.AccessLevel.AssignmentSource)
 	d.Set("descriptor", *userEntitlement.User.Descriptor)
 	d.Set("origin", *userEntitlement.User.Origin)
 	if userEntitlement.User.OriginId != nil {
 		d.Set("origin_id", *userEntitlement.User.OriginId)
 	}
 	d.Set("principal_name", *userEntitlement.User.PrincipalName)
-	d.Set("account_license_type", string(*userEntitlement.AccessLevel.AccountLicenseType))
+	accountType := licensing.AccountLicenseTypeValues.None
+	if value := userEntitlement.AccessLevel.AccountLicenseType; value != nil {
+		accountType = *value
+	}
+	d.Set("account_license_type", string(accountType))
 	d.Set("licensing_source", *userEntitlement.AccessLevel.LicensingSource)
 }
 
