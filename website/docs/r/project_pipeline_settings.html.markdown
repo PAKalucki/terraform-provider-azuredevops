@@ -28,6 +28,9 @@ resource "azuredevops_project_pipeline_settings" "example" {
   enforce_settable_var                 = true
   publish_pipeline_metadata            = false
   status_badges_are_private            = true
+
+  disable_classic_build_pipeline_creation   = true
+  disable_classic_release_pipeline_creation = true
 }
 ```
 
@@ -51,6 +54,13 @@ The following arguments are supported:
 
 * `enforce_job_scope_for_release` - (Optional) Limit job authorization scope to current project for release pipelines.
 
+* `disable_classic_build_pipeline_creation` (optional) prevents new classic build pipelines when true.
+* `disable_classic_release_pipeline_creation` (optional) prevents new classic release pipelines when true.
+
+Omit either control to leave it untouched. An explicit `false` requests that creation be allowed. Neither control removes existing pipelines. Removing the resource leaves project settings in place.
+
+Azure DevOps Services returned both split controls on tested API versions 7.0 and 7.1. The provider uses the 7.1 settings endpoint and checks for each requested field. If only `disableClassicPipelineCreation` is returned, the provider displays its value for both controls and refuses independent writes. It never writes the combined flag. If the requested project setting does not take effect, check the organization policy before retrying.
+
 ~> **NOTE:** The settings at the organization will override settings specified on the project. 
   For example, if `enforce_job_scope` is true at the organization, the `azuredevops_project_pipeline_settings` resource cannot set it to false. 
   In this scenario, the plan will always show that the resource is trying to change `enforce_job_scope` from `true` to `false`.
@@ -63,7 +73,7 @@ In addition to all arguments above, the following attributes are exported:
 
 ## Relevant Links
 
-No official documentation available
+[Azure DevOps pipeline general settings](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/general-settings/get?view=azure-devops-rest-7.1)
 
 ## Timeouts
 
@@ -76,7 +86,7 @@ The `timeouts` block allows you to specify [timeouts](https://developer.hashicor
 
 ## Import
 
-Azure DevOps feature settings can be imported using the project id, e.g.
+Import the settings by project ID.
 
 ```sh
 terraform import azuredevops_project_pipeline_settings.example 00000000-0000-0000-0000-000000000000

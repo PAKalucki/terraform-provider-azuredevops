@@ -47,10 +47,12 @@ func TestProjectPipelineReleaseScopeIsIndependent(t *testing.T) {
 			d := r.Data(&terraform.InstanceState{RawConfig: cty.ObjectVal(fields)})
 			api := azdosdkmocks.NewMockBuildClient(gomock.NewController(t))
 			clients := &client.AggregatedClient{Ctx: t.Context(), BuildClient: api}
-			api.EXPECT().UpdateBuildGeneralSettings(clients.Ctx, build.UpdateBuildGeneralSettingsArgs{
-				Project:     converter.String(settingsProjectID),
-				NewSettings: &build.PipelineGeneralSettings{EnforceJobAuthScopeForReleases: tc.scope, StatusBadgesArePrivate: tc.badges},
-			}).Return(nil, nil)
+			if tc.scope != nil || tc.badges != nil {
+				api.EXPECT().UpdateBuildGeneralSettings(clients.Ctx, build.UpdateBuildGeneralSettingsArgs{
+					Project:     converter.String(settingsProjectID),
+					NewSettings: &build.PipelineGeneralSettings{EnforceJobAuthScopeForReleases: tc.scope, StatusBadgesArePrivate: tc.badges},
+				}).Return(nil, nil)
+			}
 			require.NoError(t, configureProjectPipelineGeneralSettings(clients, settingsProjectID, d))
 		})
 	}

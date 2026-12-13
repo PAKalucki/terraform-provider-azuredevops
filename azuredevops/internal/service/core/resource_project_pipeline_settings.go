@@ -8,6 +8,7 @@ import (
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/client"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/internal/utils/converter"
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/buildextras"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -36,6 +37,8 @@ func ResourceProjectPipelineSettings() *schema.Resource {
 				ForceNew:     true,
 				ValidateFunc: validation.IsUUID,
 			},
+			"disable_classic_build_pipeline_creation":   {Type: schema.TypeBool, Optional: true, Computed: true},
+			"disable_classic_release_pipeline_creation": {Type: schema.TypeBool, Optional: true, Computed: true},
 			"enforce_job_scope": {
 				Description: "Limit job authorization scope to current project for non-release pipelines",
 				Type:        schema.TypeBool,
@@ -84,18 +87,14 @@ func resourceProjectPipelineSettingsCreateUpdate(ctx context.Context, d *schema.
 		return diag.FromErr(fmt.Errorf("creating/updating project build general settings: %v", err))
 	}
 	d.SetId(projectID)
-	return resourceProjectPipelineSettingsRead(ctx, d, m)
+	return confirmProjectSettings(ctx, d, m, resourceProjectPipelineSettingsRead, []string{"disable_classic_build_pipeline_creation", "disable_classic_release_pipeline_creation"})
 }
 
 func resourceProjectPipelineSettingsRead(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	clients := m.(*client.AggregatedClient)
 
 	projectId := d.Id()
-	getSettings := build.GetBuildGeneralSettingsArgs{
-		Project: converter.String(projectId),
-	}
-
-	buildSettings, err := clients.BuildClient.GetBuildGeneralSettings(ctx, getSettings)
+	buildSettings, err := clients.BuildSettingsClient.Get(ctx, projectId)
 	if err != nil {
 		if utils.ResponseWasNotFound(err) {
 			d.SetId("")
@@ -104,6 +103,12 @@ func resourceProjectPipelineSettingsRead(ctx context.Context, d *schema.Resource
 		return diag.FromErr(fmt.Errorf("Error reading project build general settings: %v", err))
 	}
 
+	if buildSettings == nil {
+		return diag.Errorf("empty project pipeline settings response")
+	}
+	buildFlag, releaseFlag := classicFlags(buildSettings)
+	d.Set("disable_classic_build_pipeline_creation", buildFlag)
+	d.Set("disable_classic_release_pipeline_creation", releaseFlag)
 	d.Set("project_id", projectId)
 	d.Set("enforce_job_scope", buildSettings.EnforceJobAuthScope)
 	d.Set("enforce_referenced_repo_scoped_token", buildSettings.EnforceReferencedRepoScopedToken)
@@ -120,46 +125,57 @@ func resourceProjectPipelineSettingsDelete(ctx context.Context, d *schema.Resour
 }
 
 func configureProjectPipelineGeneralSettings(clients *client.AggregatedClient, projectId string, d *schema.ResourceData) error {
-	settings := build.UpdateBuildGeneralSettingsArgs{
-		Project:     converter.String(projectId),
-		NewSettings: &build.PipelineGeneralSettings{},
+	// GetOk cannot distinguish an explicit false from an omitted setting.
+	raw := d.GetRawConfig().AsValueMap()
+	configured := func(key string) *bool {
+		v, ok := raw[key]
+		if !ok || v.IsNull() {
+			return nil
+		}
+		return converter.Bool(v.True())
 	}
-
-	rawConfig := d.GetRawConfig().AsValueMap()
-	enforceJobScope := rawConfig["enforce_job_scope"]
-	if !enforceJobScope.IsNull() {
-		settings.NewSettings.EnforceJobAuthScope = converter.Bool(enforceJobScope.True())
+	settings := build.PipelineGeneralSettings{
+		EnforceJobAuthScope:              configured("enforce_job_scope"),
+		EnforceReferencedRepoScopedToken: configured("enforce_referenced_repo_scoped_token"),
+		EnforceSettableVar:               configured("enforce_settable_var"),
+		PublishPipelineMetadata:          configured("publish_pipeline_metadata"),
+		StatusBadgesArePrivate:           configured("status_badges_are_private"),
+		EnforceJobAuthScopeForReleases:   configured("enforce_job_scope_for_release"),
 	}
-
-	enforceReferencedRepoScopedToken := rawConfig["enforce_referenced_repo_scoped_token"]
-	if !enforceReferencedRepoScopedToken.IsNull() {
-		settings.NewSettings.EnforceReferencedRepoScopedToken = converter.Bool(enforceReferencedRepoScopedToken.True())
+	buildFlag := configured("disable_classic_build_pipeline_creation")
+	releaseFlag := configured("disable_classic_release_pipeline_creation")
+	if buildFlag != nil || releaseFlag != nil {
+		current, err := clients.BuildSettingsClient.Get(clients.Ctx, projectId)
+		if err != nil {
+			return err
+		}
+		patch, err := classicPatch(current, buildFlag, releaseFlag)
+		if err != nil {
+			return err
+		}
+		patch.PipelineGeneralSettings = settings
+		return clients.BuildSettingsClient.Update(clients.Ctx, projectId, patch)
 	}
-
-	enforceSettableVar := rawConfig["enforce_settable_var"]
-	if !enforceSettableVar.IsNull() {
-		settings.NewSettings.EnforceSettableVar = converter.Bool(enforceSettableVar.True())
+	if settings == (build.PipelineGeneralSettings{}) {
+		return nil
 	}
+	_, err := clients.BuildClient.UpdateBuildGeneralSettings(clients.Ctx, build.UpdateBuildGeneralSettingsArgs{Project: &projectId, NewSettings: &settings})
+	return err
+}
 
-	publishPipelineMetadata := rawConfig["publish_pipeline_metadata"]
-	if !publishPipelineMetadata.IsNull() {
-		settings.NewSettings.PublishPipelineMetadata = converter.Bool(publishPipelineMetadata.True())
+// A legacy combined value is informative on read. Never use it to apply a
+// single requested control, which could also change the other pipeline kind.
+func classicFlags(s *buildextras.GeneralSettings) (*bool, *bool) {
+	b, r := s.DisableClassicBuildPipelineCreation, s.DisableClassicReleasePipelineCreation
+	if b == nil && r == nil {
+		return s.DisableClassicPipelineCreation, s.DisableClassicPipelineCreation
 	}
+	return b, r
+}
 
-	statusBadgesArePrivate := rawConfig["status_badges_are_private"]
-	if !statusBadgesArePrivate.IsNull() {
-		settings.NewSettings.StatusBadgesArePrivate = converter.Bool(statusBadgesArePrivate.True())
+func classicPatch(current *buildextras.GeneralSettings, b, r *bool) (buildextras.GeneralSettings, error) {
+	if current == nil || (b != nil && current.DisableClassicBuildPipelineCreation == nil) || (r != nil && current.DisableClassicReleasePipelineCreation == nil) {
+		return buildextras.GeneralSettings{}, fmt.Errorf("service does not expose the requested independent classic pipeline controls, refusing to change the combined policy")
 	}
-
-	enforceJobAuthScopeForReleases := rawConfig["enforce_job_scope_for_release"]
-	if !enforceJobAuthScopeForReleases.IsNull() {
-		settings.NewSettings.EnforceJobAuthScopeForReleases = converter.Bool(enforceJobAuthScopeForReleases.True())
-	}
-
-	_, err := clients.BuildClient.UpdateBuildGeneralSettings(clients.Ctx, settings)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return buildextras.GeneralSettings{DisableClassicBuildPipelineCreation: b, DisableClassicReleasePipelineCreation: r}, nil
 }

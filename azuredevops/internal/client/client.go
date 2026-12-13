@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/buildextras"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/dashboardextras"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/organization"
 	"github.com/PAKalucki/terraform-provider-azuredevops/azuredevops/utils/sdk/pipelineschecksextras"
@@ -51,6 +52,7 @@ type AggregatedClient struct {
 	OrganizationURL               string
 	CoreClient                    core.Client
 	BuildClient                   build.Client
+	BuildSettingsClient           buildextras.Client
 	DashboardClient               dashboard.Client
 	DashboardClientExtra          dashboardextras.Client
 	PipelinesClient               pipelines.Client
@@ -107,6 +109,10 @@ func GetAzdoClient(ctx context.Context, authProvider azuredevops.AuthProvider, o
 		return nil, err
 	}
 
+	buildSettings, err := buildextras.NewClient(ctx, connection)
+	if err != nil {
+		return nil, err
+	}
 	operationsClient := operations.NewClient(ctx, connection)
 
 	organizationClient := organization.NewClient(ctx, connection)
@@ -240,6 +246,7 @@ func GetAzdoClient(ctx context.Context, authProvider azuredevops.AuthProvider, o
 		OrganizationURL:               organizationURL,
 		CoreClient:                    coreClient,
 		BuildClient:                   buildClient,
+		BuildSettingsClient:           buildSettings,
 		DashboardClient:               dashboardClient,
 		DashboardClientExtra:          dashboardClientExtra,
 		ElasticClient:                 elasticClient,
