@@ -13,6 +13,10 @@ Manages Manual or Automatic Azure Resource Manager service endpoint within Azure
 If you receive an error message like:```Failed to obtain the Json Web Token(JWT) using service principal client ID. Exception message: A configuration issue is preventing authentication - check the error message from the server for details.```
 You should check the secret of this Application or if you recently rotate the secret, wait a few minutes for Azure to propagate the secret.
 
+## Existing workload identity connections
+
+For service connections using the legacy Azure DevOps issuer, follow the [issuer conversion guide](../guides/convert_azurerm_issuer.html). The provider refreshes the issuer and subject on the existing endpoint. Changing the authentication scheme is a different operation.
+
 ## Requirements (Manual AzureRM Service Endpoint)
 
 Before to create a service end point in Azure DevOps, you need to create a Service Principal in your Azure subscription.
