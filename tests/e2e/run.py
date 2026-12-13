@@ -331,7 +331,10 @@ def lifecycle(tmp, env):
     drafts = {f'azuredevops_serviceendpoint_workload_identity.smoke["{kind}"]'
               for kind in ("Application", "ManagedIdentity")}
     drafts.update(f"azuredevops_servicehook_webhook_pipelines.{event}" for event in ("failed", "deployed"))
+    drafts.update({"azuredevops_notification_subscription.work", "azuredevops_pipeline_authorization.file",
+                   "azuredevops_serviceendpoint_jfrog_platform_v2.oidc", "azuredevops_git_repository_files.batch"})
     draft.plan("create", drafts)
+    print("PASS plans for notification, secure file grant, JFrog OIDC and atomic Git files")
     require(not draft.leaked, "A webhook credential appeared in the plan or Terraform output")
     print("PASS run and stage webhook plans with no password or header disclosure")
 

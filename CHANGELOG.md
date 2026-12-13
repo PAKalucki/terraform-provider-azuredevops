@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Commit multiple Git files atomically with `azuredevops_git_repository_files`. Use `delete_commit_message` for single-file or batch removal.
+- Manage custom project email subscriptions for individual users with `azuredevops_notification_subscription`.
+- Query package versions using `azuredevops_feed_packages` and classic stage metadata using `azuredevops_release_definition`.
+- Add release project and folder tokens to `azuredevops_security_namespace_token` and support `securefile` pipeline grants by GUID.
+- Use `oidc_provider_name` on JFrog Platform V2 service connections.
+- Track direct security role grants separately from inherited roles. Changing assignment scope now requires replacement.
+- Report user entitlement status and assignment source. Refuse license updates that would overwrite inherited, disabled or protected external access.
+- Reject other task check types when importing a REST API check.
+
 - Configure ordered Azure Artifacts upstreams with `azuredevops_feed_upstream_sources`. Apply `clear = true` to remove the entire list.
 - Subscribe HTTPS webhooks to pipeline run and stage events with `azuredevops_servicehook_webhook_pipelines`, including write-only passwords and headers.
 - Manage team delivery preferences with `azuredevops_team_notification_delivery`.

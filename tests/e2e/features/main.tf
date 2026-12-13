@@ -95,11 +95,12 @@ resource "azuredevops_project_pipeline_settings" "classic" {
 }
 
 resource "azuredevops_git_repository_file" "binary" {
-  repository_id    = var.repository_id
-  branch           = "refs/heads/main"
-  file             = "assets/data.bin"
-  content_encoding = "base64"
-  content          = "AP+A/w=="
+  delete_commit_message = "Retire binary fixture"
+  repository_id         = var.repository_id
+  branch                = "refs/heads/main"
+  file                  = "assets/data.bin"
+  content_encoding      = "base64"
+  content               = "AP+A/w=="
 }
 
 variable "team_id" { type = string }
@@ -188,4 +189,42 @@ resource "azuredevops_release_folder" "delivery" {
 resource "azuredevops_release_folder" "stable" {
   project_id = var.project_id
   path       = "${azuredevops_release_folder.delivery.path}/Stable"
+}
+
+data "azuredevops_feed_packages" "packages" {
+  project_id  = var.project_id
+  feed_id     = var.feed_id
+  protocol    = "NuGet"
+  name        = "Example"
+  latest_only = true
+}
+
+data "azuredevops_release_definition" "delivery" {
+  project_id    = var.project_id
+  definition_id = 17
+}
+
+data "azuredevops_security_namespace_token" "stable" {
+  namespace_id = "c788c23e-1b46-4162-8f5e-d7585343b5de"
+  identifiers = {
+    project_id = var.project_id
+    path       = azuredevops_release_folder.stable.path
+  }
+}
+
+variable "subject_descriptor" { type = string }
+
+resource "azuredevops_security_permissions" "stable" {
+  namespace_id = data.azuredevops_security_namespace_token.stable.namespace_id
+  principal    = var.subject_descriptor
+  token        = data.azuredevops_security_namespace_token.stable.token
+  replace      = false
+  permissions  = { ViewReleaseDefinition = "Allow" }
+}
+
+resource "azuredevops_securityrole_assignment" "reader" {
+  scope       = "distributedtask.environmentreferencerole"
+  resource_id = "${var.project_id}_${var.environment_id}"
+  identity_id = var.approver_id
+  role_name   = "Reader"
 }

@@ -60,3 +60,46 @@ resource "azuredevops_servicehook_webhook_pipelines" "deployed" {
     stage_result_filter = "Succeeded"
   }
 }
+
+# Only plan these. Never subscribe a user, grant file access or install extensions.
+resource "azuredevops_notification_subscription" "work" {
+  project_id    = var.owner
+  subscriber_id = "00000000-0000-0000-0000-000000000003"
+  description   = "Plan only"
+  event_type    = "ms.vss-work.workitem-changed-event"
+
+  clause {
+    field_name = "System.State"
+    operator   = "="
+    value      = "Active"
+  }
+}
+
+resource "azuredevops_pipeline_authorization" "file" {
+  project_id  = var.owner
+  type        = "securefile"
+  resource_id = "00000000-0000-0000-0000-000000000004"
+  pipeline_id = 42
+}
+
+resource "azuredevops_serviceendpoint_jfrog_platform_v2" "oidc" {
+  project_id            = var.owner
+  service_endpoint_name = "plan-only-jfrog"
+  url                   = "https://example.invalid"
+  oidc_provider_name    = "devops"
+}
+
+resource "azuredevops_git_repository_files" "batch" {
+  repository_id = "00000000-0000-0000-0000-000000000005"
+  branch        = "refs/heads/main"
+
+  file {
+    path    = "docs/overview.md"
+    content = "Overview\n"
+  }
+  file {
+    path             = "assets/data.bin"
+    content_encoding = "base64"
+    content          = "/wA="
+  }
+}
