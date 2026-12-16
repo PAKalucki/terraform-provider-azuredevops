@@ -81,7 +81,7 @@ The following arguments are supported:
 * `org_url` - (Required) URL of the target Azure DevOps organization. Changing this forces a new resource.
 * `tenant_id` - (Required) Microsoft Entra tenant ID. Changing this forces a new resource.
 * `service_principal_id` - (Required) Application (client) ID of the app registration or managed identity. Changing this forces a new resource.
-* `object_id` - (Required) App registration object ID for `Application`, or principal object ID for `ManagedIdentity`. Changing this forces a new resource.
+* `object_id` - (Required) App registration object ID for `Application`, or principal object ID for `ManagedIdentity`. Changing a known ID forces a new resource. See [Import](#import) if Azure DevOps omits the ID.
 * `subject_descriptor` - (Optional) Azure DevOps graph descriptor of the identity in the organization. Available from `azuredevops_service_principal_entitlement.descriptor`, or resolved by Azure DevOps when omitted. Changing this forces a new resource.
 * `service_principal_type` - (Optional) `Application` or `ManagedIdentity`. Defaults to `Application`. Changing this forces a new resource.
 * `managed_identity_resource_id` - (Optional) Azure resource ID of the user-assigned managed identity. Only permitted for `ManagedIdentity`. When omitted, Azure DevOps attempts to resolve it through Azure Resource Graph; supplying it explicitly avoids depending on that discovery. Changing this forces a new resource.
@@ -114,6 +114,10 @@ terraform import azuredevops_serviceendpoint_workload_identity.example 00000000-
 ```
 
 Only native `workloadidentityuser` connections can be imported. For an unfinished connection, configure `draft = true` while setting up federation, then apply with `draft = false` to finalize it.
+
+Azure DevOps sometimes omits `data.objectId` when reading a connection. Refresh preserves any ID already in state. On a new import, keep the correct `object_id` in configuration. Terraform leaves the attribute unset in state and plans no change for the missing ID alone. The client ID and subject descriptor identify different objects and cannot supply this value.
+
+Until Azure DevOps returns the ID or Terraform records it during an in-place update, Terraform cannot detect changes to `object_id` alone. Verify the configured ID before editing the connection. For dependent resources, use the same value you supplied to `object_id` while the imported attribute is unset.
 
 ## Relevant Links
 

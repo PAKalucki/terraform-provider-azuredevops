@@ -242,6 +242,53 @@ func TestServiceEndpointWorkloadIdentity_DraftRecoveryDoesNotAdoptOtherEndpoint(
 	}
 }
 
+func TestServiceEndpointWorkloadIdentity_DraftWithoutObjectID(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*serviceendpoint.ServiceEndpoint)
+	}{
+		{name: "matching identity"},
+		{name: "different client", change: func(ep *serviceendpoint.ServiceEndpoint) {
+			(*ep.Authorization.Parameters)["serviceprincipalid"] = "66666666-6666-6666-6666-666666666666"
+		}},
+		{name: "different descriptor", change: func(ep *serviceendpoint.ServiceEndpoint) {
+			(*ep.Data)["subjectDescriptor"] = "aadsp.other"
+		}},
+		{name: "different managed identity", change: func(ep *serviceendpoint.ServiceEndpoint) {
+			(*ep.Data)["managedIdentityResourceId"] = "/subscriptions/example/other"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := ResourceServiceEndpointWorkloadIdentity()
+			config := workloadIdentityTestConfig()
+			config["draft"] = true
+			config["service_principal_type"] = "ManagedIdentity"
+			config["managed_identity_resource_id"] = "/subscriptions/example/identity"
+			d := schema.TestResourceDataRaw(t, r.Schema, config)
+			ep := workloadIdentityTestEndpoint()
+			ep.IsReady = converter.Bool(false)
+			delete(*ep.Data, "objectId")
+			(*ep.Data)["workloadIdentityFederationServicePrincipalType"] = "ManagedIdentity"
+			(*ep.Data)["managedIdentityResourceId"] = config["managed_identity_resource_id"].(string)
+			if tc.change != nil {
+				tc.change(ep)
+			}
+			mock, clients := workloadIdentityTestClient(t)
+			mock.EXPECT().CreateServiceEndpoint(t.Context(), gomock.Any()).Return(nil, errors.New("The service connection was saved as a draft"))
+			mock.EXPECT().GetServiceEndpointsByNames(t.Context(), gomock.Any()).Return(&[]serviceendpoint.ServiceEndpoint{*ep}, nil)
+			diags := r.CreateContext(t.Context(), d, clients)
+			if tc.change != nil {
+				require.True(t, diags.HasError())
+				require.Empty(t, d.Id())
+				return
+			}
+			require.False(t, diags.HasError())
+			require.Equal(t, ep.Id.String(), d.Id())
+			require.Equal(t, config["object_id"], d.Get("object_id"))
+		})
+	}
+}
+
 func TestServiceEndpointWorkloadIdentity_UpdatePreservesFederation(t *testing.T) {
 	r := ResourceServiceEndpointWorkloadIdentity()
 	config := workloadIdentityTestConfig()
@@ -307,13 +354,113 @@ func TestServiceEndpointWorkloadIdentity_ReadImport(t *testing.T) {
 	require.Equal(t, "", d.Get("managed_identity_resource_id"))
 }
 
+func TestServiceEndpointWorkloadIdentity_ImportWithoutObjectID(t *testing.T) {
+	r := ResourceServiceEndpointWorkloadIdentity()
+	config := workloadIdentityTestConfig()
+	ep := workloadIdentityTestEndpoint()
+	delete(*ep.Data, "objectId")
+	delete(*ep.Data, "isDraft")
+	mock, clients := workloadIdentityTestClient(t)
+	d := r.Data(nil)
+	d.SetId(config["project_id"].(string) + "/" + ep.Id.String())
+	imported, err := r.Importer.State(d, clients)
+	require.NoError(t, err)
+	require.Len(t, imported, 1)
+	d = imported[0]
+	mock.EXPECT().GetServiceEndpointDetails(t.Context(), gomock.Any()).Return(ep, nil)
+	require.Empty(t, r.ReadContext(t.Context(), d, clients))
+	require.Equal(t, ep.Id.String(), d.Id())
+	require.Empty(t, d.Get("object_id"), "neither the client ID nor the descriptor is the application object ID")
+	require.Equal(t, "server-generated-subject", d.Get("workload_identity_federation_subject"))
+	diff, err := r.Diff(t.Context(), d.State(), terraform.NewResourceConfigRaw(config), clients)
+	require.NoError(t, err)
+	require.True(t, diff.Empty(), "import must not change the connection: %v", diff)
+
+	config["service_principal_id"] = "66666666-6666-6666-6666-666666666666"
+	diff, err = r.Diff(t.Context(), d.State(), terraform.NewResourceConfigRaw(config), clients)
+	require.NoError(t, err)
+	require.True(t, diff.RequiresNew(), "a different client still requires replacement")
+}
+
+func TestServiceEndpointWorkloadIdentity_UpdateAfterImportWithoutObjectID(t *testing.T) {
+	r := ResourceServiceEndpointWorkloadIdentity()
+	config := workloadIdentityTestConfig()
+	ep := workloadIdentityTestEndpoint()
+	delete(*ep.Data, "objectId")
+	d := r.Data(nil)
+	require.NoError(t, d.Set("project_id", config["project_id"]))
+	require.NoError(t, flattenServiceEndpointWorkloadIdentity(d, ep))
+	imported := d.State()
+	config["description"] = "updated"
+	diff, err := r.Diff(t.Context(), imported, terraform.NewResourceConfigRaw(config), nil)
+	require.NoError(t, err)
+	require.False(t, diff.RequiresNew())
+	require.Contains(t, diff.Attributes, "object_id")
+	require.Equal(t, config["object_id"], diff.Attributes["object_id"].New)
+
+	mock, clients := workloadIdentityTestClient(t)
+	gomock.InOrder(
+		mock.EXPECT().GetServiceEndpointDetails(gomock.Any(), gomock.Any()).Return(ep, nil),
+		mock.EXPECT().UpdateServiceEndpoint(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, args serviceendpoint.UpdateServiceEndpointArgs) (*serviceendpoint.ServiceEndpoint, error) {
+			require.Equal(t, ep.Id, args.EndpointId)
+			require.Equal(t, config["object_id"], (*args.Endpoint.Data)["objectId"])
+			require.Equal(t, "server-generated-subject", (*args.Endpoint.Authorization.Parameters)["workloadIdentityFederationSubject"])
+			ep.Description = args.Endpoint.Description
+			return ep, nil
+		}),
+		mock.EXPECT().GetServiceEndpointDetails(gomock.Any(), gomock.Any()).Return(ep, nil),
+	)
+	state, diags := r.Apply(t.Context(), imported, diff, clients)
+	require.Empty(t, diags)
+	require.Equal(t, config["object_id"], state.Attributes["object_id"])
+	diff, err = r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), nil)
+	require.NoError(t, err)
+	require.True(t, diff.Empty())
+}
+
+func TestServiceEndpointWorkloadIdentity_UpdateRejectsConflictingObjectID(t *testing.T) {
+	r := ResourceServiceEndpointWorkloadIdentity()
+	d := schema.TestResourceDataRaw(t, r.Schema, workloadIdentityTestConfig())
+	ep := workloadIdentityTestEndpoint()
+	d.SetId(ep.Id.String())
+	(*ep.Data)["objectId"] = "66666666-6666-6666-6666-666666666666"
+	mock, clients := workloadIdentityTestClient(t)
+	mock.EXPECT().GetServiceEndpointDetails(t.Context(), gomock.Any()).Return(ep, nil)
+	diags := r.UpdateContext(t.Context(), d, clients)
+	require.True(t, diags.HasError())
+	require.Contains(t, diags[0].Summary, "object_id")
+	require.Equal(t, ep.Id.String(), d.Id())
+}
+
+func TestServiceEndpointWorkloadIdentity_RefreshWithoutObjectID(t *testing.T) {
+	r := ResourceServiceEndpointWorkloadIdentity()
+	config := workloadIdentityTestConfig()
+	ep := workloadIdentityTestEndpoint()
+	d := schema.TestResourceDataRaw(t, r.Schema, config)
+	delete(*ep.Data, "objectId")
+	require.NoError(t, flattenServiceEndpointWorkloadIdentity(d, ep))
+	require.Equal(t, config["object_id"], d.Get("object_id"))
+	diff, err := r.Diff(t.Context(), d.State(), terraform.NewResourceConfigRaw(config), nil)
+	require.NoError(t, err)
+	require.True(t, diff.Empty())
+
+	(*ep.Data)["objectId"] = "66666666-6666-6666-6666-666666666666"
+	require.NoError(t, flattenServiceEndpointWorkloadIdentity(d, ep))
+	require.Equal(t, (*ep.Data)["objectId"], d.Get("object_id"))
+	diff, err = r.Diff(t.Context(), d.State(), terraform.NewResourceConfigRaw(config), nil)
+	require.NoError(t, err)
+	require.True(t, diff.RequiresNew(), "a known object ID mismatch still requires replacement")
+}
+
 func TestServiceEndpointWorkloadIdentity_ReadRejectsPartialOrWrongEndpoint(t *testing.T) {
 	for _, mutate := range []func(*serviceendpoint.ServiceEndpoint){
 		func(ep *serviceendpoint.ServiceEndpoint) { ep.Authorization = nil },
 		func(ep *serviceendpoint.ServiceEndpoint) { ep.Authorization.Parameters = nil },
 		func(ep *serviceendpoint.ServiceEndpoint) { delete(*ep.Authorization.Parameters, "tenantid") },
 		func(ep *serviceendpoint.ServiceEndpoint) { ep.Data = nil },
-		func(ep *serviceendpoint.ServiceEndpoint) { delete(*ep.Data, "objectId") },
+		func(ep *serviceendpoint.ServiceEndpoint) {
+			delete(*ep.Data, "workloadIdentityFederationServicePrincipalType")
+		},
 		func(ep *serviceendpoint.ServiceEndpoint) { ep.IsReady = nil },
 		func(ep *serviceendpoint.ServiceEndpoint) { ep.Type = converter.String("azurerm") },
 		func(ep *serviceendpoint.ServiceEndpoint) { ep.Authorization.Scheme = converter.String("Token") },

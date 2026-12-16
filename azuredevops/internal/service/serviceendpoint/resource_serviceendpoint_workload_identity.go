@@ -61,9 +61,13 @@ func ResourceServiceEndpointWorkloadIdentity() *schema.Resource {
 		"object_id": {
 			Type:         schema.TypeString,
 			Required:     true,
-			ForceNew:     true,
 			ValidateFunc: validation.IsUUID,
 			Description:  "Object ID of the app registration for Application, or the principal object ID for ManagedIdentity.",
+			// Import has no prior ID when Azure DevOps omits it. Don't write
+			// just to fill that gap. Include the ID on the next real update.
+			DiffSuppressFunc: func(_, old, _ string, d *schema.ResourceData) bool {
+				return d.Id() != "" && old == "" && !workloadIdentityNeedsValidation(d)
+			},
 		},
 		"subject_descriptor": {
 			Type:         schema.TypeString,
@@ -108,10 +112,16 @@ func ResourceServiceEndpointWorkloadIdentity() *schema.Resource {
 		},
 	})
 	r.CustomizeDiff = func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+		// Filling in a previously unreported ID is safe in place. Changing a
+		// known ID still replaces the connection.
+		if old, _ := d.GetChange("object_id"); old != "" && d.HasChange("object_id") {
+			if err := d.ForceNew("object_id"); err != nil {
+				return err
+			}
+		}
 		// Validation can change readiness during an update. Mark it unknown so
 		// expressions and outputs use the result of this apply, not the old draft state.
-		needsValidation := d.Id() != "" && !d.Get("draft").(bool) && !d.Get("is_ready").(bool)
-		if d.HasChanges("draft", "service_endpoint_name", "description") || needsValidation {
+		if workloadIdentityNeedsValidation(d) {
 			if err := d.SetNewComputed("is_ready"); err != nil {
 				return err
 			}
@@ -136,6 +146,18 @@ func ResourceServiceEndpointWorkloadIdentity() *schema.Resource {
 		return nil
 	}
 	return r
+}
+
+// Both SDK diff hooks must agree on when an in-place update will run.
+type workloadIdentityPlan interface {
+	Id() string
+	Get(string) interface{}
+	HasChanges(...string) bool
+}
+
+func workloadIdentityNeedsValidation(d workloadIdentityPlan) bool {
+	return d.HasChanges("draft", "service_endpoint_name", "description") ||
+		(d.Id() != "" && !d.Get("draft").(bool) && !d.Get("is_ready").(bool))
 }
 
 func expandServiceEndpointWorkloadIdentity(d *schema.ResourceData) *serviceendpoint.ServiceEndpoint {
@@ -223,15 +245,33 @@ func findWorkloadIdentityDraft(ctx context.Context, d *schema.ResourceData, clie
 	ep := &(*endpoints)[0]
 	if validateServiceEndpointWorkloadIdentity(ep) != nil || *ep.IsReady || ep.Name == nil ||
 		*ep.Name != d.Get("service_endpoint_name").(string) || *ep.Url != d.Get("org_url").(string) ||
-		!strings.EqualFold(workloadIdentityAuthorizationParameter(ep, "tenantid"), d.Get("tenant_id").(string)) ||
-		!strings.EqualFold(workloadIdentityAuthorizationParameter(ep, "serviceprincipalid"), d.Get("service_principal_id").(string)) ||
-		!strings.EqualFold((*ep.Data)["objectId"], d.Get("object_id").(string)) ||
-		(*ep.Data)["workloadIdentityFederationServicePrincipalType"] != d.Get("service_principal_type").(string) ||
+		!matchesWorkloadIdentity(d, ep) ||
 		workloadIdentityAuthorizationParameter(ep, "workloadIdentityFederationIssuer") == "" ||
 		workloadIdentityAuthorizationParameter(ep, "workloadIdentityFederationSubject") == "" {
 		return nil
 	}
 	return ep
+}
+
+// The tenant and client identify the principal even when objectId is
+// absent. Reject conflicting identity metadata whenever it is available.
+func matchesWorkloadIdentity(d *schema.ResourceData, ep *serviceendpoint.ServiceEndpoint) bool {
+	data := *ep.Data
+	if !strings.EqualFold(workloadIdentityAuthorizationParameter(ep, "tenantid"), d.Get("tenant_id").(string)) ||
+		!strings.EqualFold(workloadIdentityAuthorizationParameter(ep, "serviceprincipalid"), d.Get("service_principal_id").(string)) ||
+		data["workloadIdentityFederationServicePrincipalType"] != d.Get("service_principal_type").(string) {
+		return false
+	}
+	if id := data["objectId"]; id != "" && !strings.EqualFold(id, d.Get("object_id").(string)) {
+		return false
+	}
+	if descriptor, ok := d.GetOk("subject_descriptor"); ok && data["subjectDescriptor"] != "" && data["subjectDescriptor"] != descriptor {
+		return false
+	}
+	if id, ok := d.GetOk("managed_identity_resource_id"); ok && data["managedIdentityResourceId"] != "" && !strings.EqualFold(data["managedIdentityResourceId"], id.(string)) {
+		return false
+	}
+	return true
 }
 
 func resourceServiceEndpointWorkloadIdentityRead(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
@@ -267,6 +307,10 @@ func updateServiceEndpointWorkloadIdentity(ctx context.Context, d *schema.Resour
 	}
 	if err := validateServiceEndpointWorkloadIdentity(current); err != nil {
 		return diag.FromErr(err)
+	}
+	// The service may start reporting objectId between plan and apply.
+	if !matchesWorkloadIdentity(d, current) {
+		return diag.Errorf("the service connection identity differs from the plan. Refresh the plan and verify the tenant, client and object_id before updating the connection")
 	}
 	ep := expandServiceEndpointWorkloadIdentity(d)
 	// Updates must enter the service's draft-validation path, including when
@@ -409,10 +453,8 @@ func validateServiceEndpointWorkloadIdentity(ep *serviceendpoint.ServiceEndpoint
 			return fmt.Errorf("Azure DevOps workload identity service endpoint response is missing %s; check the caller's service connection permissions", key)
 		}
 	}
-	for _, key := range []string{"objectId", "workloadIdentityFederationServicePrincipalType"} {
-		if (*ep.Data)[key] == "" {
-			return fmt.Errorf("Azure DevOps workload identity service endpoint response is missing %s; check the caller's service connection permissions", key)
-		}
+	if (*ep.Data)["workloadIdentityFederationServicePrincipalType"] == "" {
+		return fmt.Errorf("Azure DevOps workload identity service endpoint response is missing workloadIdentityFederationServicePrincipalType; check the caller's service connection permissions")
 	}
 	return nil
 }
@@ -432,6 +474,8 @@ func flattenServiceEndpointWorkloadIdentity(d *schema.ResourceData, ep *servicee
 	}
 	doBaseFlattening(d, ep)
 	d.Set("org_url", *ep.Url)
+	// draft is a local preference. Populate its default on import.
+	d.Set("draft", d.Get("draft"))
 	d.Set("is_ready", *ep.IsReady)
 	for attribute, key := range map[string]string{
 		"tenant_id":                            "tenantid",
@@ -441,8 +485,13 @@ func flattenServiceEndpointWorkloadIdentity(d *schema.ResourceData, ep *servicee
 	} {
 		d.Set(attribute, workloadIdentityAuthorizationParameter(ep, key))
 	}
+	// Some connections only accept objectId on write. Preserve the configured
+	// or previously observed value when it is absent from the response.
+	if id := (*ep.Data)["objectId"]; id != "" {
+		d.Set("object_id", id)
+	}
 	for attribute, key := range map[string]string{
-		"object_id": "objectId", "subject_descriptor": "subjectDescriptor",
+		"subject_descriptor":           "subjectDescriptor",
 		"service_principal_type":       "workloadIdentityFederationServicePrincipalType",
 		"managed_identity_resource_id": "managedIdentityResourceId",
 	} {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- [#85](https://github.com/PAKalucki/terraform-provider-azuredevops/issues/85) Fix import, refresh and draft recovery for `azuredevops_serviceendpoint_workload_identity` when Azure DevOps omits `data.objectId`. A missing ID alone no longer triggers replacement. See the [import guidance](website/docs/r/serviceendpoint_workload_identity.html.markdown#import).
+
+## 2.1.0 (2026-12-16)
+
 This update adds 13 resources and 3 data sources. Review authentication,
 service connection lookups and access changes before your first apply.
 
